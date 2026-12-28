@@ -25,7 +25,7 @@ const files: Record<string, string> = {
     Users: Object.fromEntries(
       ["host-1", "player-1", "player-2"].map((id) => [
         id,
-        { groups: [], attrib: { given_name: id, email: `${id}@example.com` } },
+        { groups: [], attrib: { given_name: id, email: `${id}@example.com`, phone_number: "+15555550123" } },
       ])
     ),
     Groups: {},
@@ -145,9 +145,38 @@ test("an event that cannot be read is reported, and other events still send", as
   assert.ok(digest().some((line) => line.includes("test database failure")));
 });
 
-test("does not log email addresses", async () => {
+test("does not log email addresses or phone numbers", async () => {
   await run([{ event_id: "event-1", user_id: "player-1" }]);
-  assert.deepEqual(logs.filter((line) => line.includes("@example.com")), []);
+  assert.deepEqual(logs.filter((line) => /example\.com|5555550123/.test(line)), []);
+});
+
+test("an RSVP from a removed player does not stop the other alerts", async () => {
+  const response = await run([
+    { event_id: "event-1", user_id: "removed-player" },
+    { event_id: "event-1", user_id: "player-1" },
+  ]);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(sentTo.sort(), ["host-1@example.com", "player-1@example.com", "player-2@example.com"]);
+  assert.match(textBodies[0], /A former player/);
+  assert.match(textBodies[0], /player-1/);
+  assert.deepEqual(digest(), []);
+});
+
+test("a removed subscriber is reported, and everyone else still gets alerts", async () => {
+  useFiles({ ...files, "email_alert_preferences.json": JSON.stringify({ rsvp_all_debug: [], rsvp_all: ["removed-player", "player-2"], rsvp_hosted: ["host-1"] }) });
+  const response = await run([{ event_id: "event-1", user_id: "player-1" }]);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(sentTo.sort(), ["host-1@example.com", "player-2@example.com"]);
+  assert.equal(digest().filter((line) => line.startsWith("ERROR\tFailed to send RSVP alert email")).length, 1);
+});
+
+test("an S3 file that cannot be read is reported with the reason", async () => {
+  mock.method(S3Client.prototype, "send", async (command: any) => {
+    if (command.input.Key === "template.html") throw new Error("test access denied");
+    return { Body: { transformToString: async () => files[command.input.Key] } };
+  });
+  await run([{ event_id: "event-1", user_id: "player-1" }]);
+  assert.ok(digest().some((line) => line.includes("Failed to read S3 file [3]") && line.includes("test access denied")));
 });
 
 test("names cannot add formatting or links to an email", async () => {
@@ -173,5 +202,6 @@ test("names cannot add formatting or links to an email", async () => {
   // The game and the player each appear in the detailed list and in the summary
   assert.equal(decode(htmlBodies[0]).split(decode(escaped)).length - 1, 4, htmlBodies[0]);
   // The plain text version has no HTML to escape
-  assert.ok(!textBodies[0].includes("&lt;"));
+  assert.ok(textBodies[0].includes("<a href="), textBodies[0]);
+  assert.ok(textBodies[0].includes("</a> & 'Bo' $& $1"), textBodies[0]);
 });
