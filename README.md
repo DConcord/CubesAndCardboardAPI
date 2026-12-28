@@ -66,6 +66,16 @@ sam build --config-env prod && sam deploy --config-env prod && date
 --confirm-changeset
 ```
 
+# Changing the API contract
+
+`CubesAndCardboardReact` tests its event requests against this repo's `swagger.yaml` at one pinned commit. Changing `swagger.yaml` here does not move that pin.
+
+1. Get the `swagger.yaml` change onto this repo's `dev` branch.
+2. In `CubesAndCardboardReact`, run `npm run contract:update`, which pins the latest `dev` and shows what changed. Run the tests and commit `contract/source.json`.
+3. In each environment, deploy the API before a React version that sends new fields. `/event` rejects fields it does not know.
+
+When removing a field, do the reverse: deploy React without it first.
+
 # Test Locally
 
 ## Python

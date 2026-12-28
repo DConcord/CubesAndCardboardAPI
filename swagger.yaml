@@ -211,7 +211,7 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                event_id: # Ignored if supplied for new event (generated in lambda)
+                event_id: # Optional for a new event. React supplies it, so a repeated request cannot create a duplicate
                   type: string
                   format: uuid
                 event_type:
@@ -1328,7 +1328,7 @@ components:
         - registered
       type: object
       properties:
-        event_id: # Ignored if supplied for new event (generated in lambda)
+        event_id: # Optional for a new event. React supplies it, so a repeated request cannot create a duplicate
           type: string
           format: uuid
         event_type:

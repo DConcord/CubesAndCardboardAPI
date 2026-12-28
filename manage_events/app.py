@@ -1544,7 +1544,7 @@ def waitForBggPic(bgg_id):
 
 def createEvent(eventDict, process_bgg_id_image=True):
   eventDict = deepcopy(eventDict)    
-  event_id = eventDict['event_id'] if 'event_id' in eventDict else str(uuid.uuid4())  # temp: allow supplying event_id for 'Transfer' action. Remove on client side for 'Clone'
+  event_id = eventDict['event_id'] if 'event_id' in eventDict else str(uuid.uuid4())  # React supplies the ID, so a repeated request cannot create a duplicate. 'Transfer' and 'Restore' keep the original ID
   new_event = {
     'event_id': {'S': event_id},
     'event_type': {'S': eventDict['event_type'] if 'event_type' in eventDict else 'GameKnight'},
