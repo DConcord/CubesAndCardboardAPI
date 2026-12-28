@@ -1395,7 +1395,7 @@ def reserved_event_scheduled_tasks_crud(action, params):
       client.create_schedule(**params)
     except Exception as err:
       if 'ConflictException' in str(err):
-        print('INFO: Create failed with "ConflictException". Trying Update')
+        print('INFO: Schedule already exists. Updating it instead')
         action='update'
         client.update_schedule(**params)
       else: raise
@@ -1404,7 +1404,7 @@ def reserved_event_scheduled_tasks_crud(action, params):
       client.update_schedule(**params)
     except Exception as err:
       if 'ResourceNotFoundException' in str(err):
-        print('INFO: Update failed with "ResourceNotFoundException". Trying Create')
+        print('INFO: Schedule not found. Creating it instead')
         action='create'
         client.create_schedule(**params)
       else: raise
@@ -1413,7 +1413,7 @@ def reserved_event_scheduled_tasks_crud(action, params):
       client.delete_schedule(Name=params['Name'], GroupName=params['GroupName'])
     except Exception as err:
       if 'ResourceNotFoundException' in str(err):
-        print('INFO: Delete failed with "ResourceNotFoundException"')
+        print('INFO: Schedule not found. Nothing to delete')
       else: raise
   else:
     raise Exception(f'Invalid action: {action}')
