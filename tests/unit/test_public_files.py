@@ -1,6 +1,7 @@
 """
 Checks that nothing private is published. Anyone can read events.json, players_groups.json and game_tutorials.json
 without signing in. AWS is faked in memory by moto, and each test sends the requests that make the API publish.
+POST /players/import is the one route not covered, because moto cannot fake Cognito's import jobs.
 
 Publishing a new field must be a deliberate choice: only add one to these lists if everyone on the internet may see it.
 """
@@ -25,6 +26,7 @@ PUBLIC_SCORE_FIELDS = {'place', 'player', 'score'}
 PUBLIC_PLAYER_FIELDS = {'groups', 'attrib'}
 PUBLIC_PLAYER_ATTRIBUTES = {'given_name', 'custom:prev_sub'}
 PUBLIC_TUTORIAL_FIELDS = {'bgg_id', 'game', 'type', 'content'}
+PUBLIC_FILES = {'events.json', 'players_groups.json', 'game_tutorials.json'} # and game images
 
 SWAGGER = yaml.safe_load((Path(__file__).parents[2] / 'swagger.yaml').read_text())
 ORIGIN = 'https://sandbox-events.dissonantconcord.com'
@@ -81,6 +83,9 @@ class Site:
       self.cognito.create_group(UserPoolId=pool, GroupName=group)
     self.pool = pool
     # Not part of publishing: images, RSVP alerts and schedules
+    real_client = boto3.client
+    monkeypatch.setattr(
+      app.boto3, 'client', lambda name, **kwargs: Mock() if name == 'lambda' else real_client(name, **kwargs))
     for name in ('process_bgg_image', 'process_reserved_event_scheduled_tasks', 'process_rsvp_alert_task', 'send_rsvp_sqs'):
       monkeypatch.setattr(app, name, Mock())
     app.updatePlayersGroupsJson(players_groups={'Users': {}, 'Groups': {g: [ADMIN] for g in ('admin', 'host', 'organizer', 'player')}})
@@ -92,12 +97,32 @@ class Site:
       'requestContext': {'httpMethod': method, 'authorizer': {'claims': {'sub': user, 'cognito:groups': groups}}},
       'body': json.dumps(body) if body is not None else None,
       'queryStringParameters': query,
-    }, None)
+    }, Mock())
     assert response['statusCode'] in (200, 201), response['body']
     return json.loads(response['body'])
 
   def public(self, name):
     return json.loads(self.s3.get_object(Bucket='frontend-test', Key=name)['Body'].read())
+
+  def check_everything_public(self):
+    """Runs after every test, so it covers every request any of them sends."""
+    files = {o['Key'] for o in self.s3.list_objects_v2(Bucket='frontend-test').get('Contents', [])}
+    assert files <= PUBLIC_FILES, 'a new public file needs its own checks'
+    for name in files:
+      assert [detail for detail in PRIVATE_DETAILS if detail in json.dumps(self.public(name))] == [], name
+    if 'events.json' in files:
+      for published in self.public('events.json'):
+        assert published['format'] != 'Private'
+        assert set(published) <= PUBLIC_EVENT_FIELDS
+        assert all(set(score) <= PUBLIC_SCORE_FIELDS for score in published.get('finalScore', []))
+    if 'players_groups.json' in files:
+      published = self.public('players_groups.json')
+      assert set(published) == {'Users', 'Groups'}
+      for player in published['Users'].values():
+        assert set(player) <= PUBLIC_PLAYER_FIELDS
+        assert set(player['attrib']) <= PUBLIC_PLAYER_ATTRIBUTES
+    if 'game_tutorials.json' in files:
+      assert all(set(tutorial) <= PUBLIC_TUTORIAL_FIELDS for tutorial in self.public('game_tutorials.json').values())
 
   def public_event_ids(self):
     return {e['event_id'] for e in self.public('events.json')}
@@ -111,13 +136,8 @@ class Site:
     return user_id
 
   def check_players(self, expected):
-    published = self.public('players_groups.json')
-    assert set(published) == {'Users', 'Groups'}
-    assert set(published['Users']) == {expected}
-    for player in published['Users'].values():
-      assert set(player) <= PUBLIC_PLAYER_FIELDS
-      assert set(player['attrib']) <= PUBLIC_PLAYER_ATTRIBUTES
-    assert [detail for detail in PRIVATE_DETAILS if detail in json.dumps(published)] == []
+    assert set(self.public('players_groups.json')['Users']) == {expected}
+    self.check_everything_public()
     # The full details are in the private copy, so this test would notice them being published
     private = self.s3.get_object(Bucket='backend-test', Key='players_groups.json')['Body'].read().decode()
     assert 'SecretFamily' in private
@@ -126,21 +146,18 @@ class Site:
 @pytest.fixture
 def site(monkeypatch):
   with mock_aws():
-    yield Site(monkeypatch)
+    site = Site(monkeypatch)
+    yield site
+    site.check_everything_public()
 
 
 class TestEvents:
-  def check_fields(self, site):
-    [published] = site.public('events.json')
-    assert set(published) <= PUBLIC_EVENT_FIELDS
-    assert all(set(score) <= PUBLIC_SCORE_FIELDS for score in published['finalScore'])
-
-  def test_only_approved_fields_are_published(self, site):
-    site.send('POST', '/event', event())
-    self.check_fields(site)
-    site.send('PUT', '/event', event('put', game='New Game'))
-    self.check_fields(site)
-    assert site.public('events.json')[0]['game'] == 'New Game'
+  @pytest.mark.parametrize('format', ['Open', 'Reserved'])
+  def test_only_approved_fields_are_published(self, site, format):
+    site.send('POST', '/event', event(format=format))
+    site.check_everything_public()
+    site.send('PUT', '/event', event('put', format=format, game='New Game'))
+    assert [e['game'] for e in site.public('events.json')] == ['New Game']
 
   def test_new_private_event_is_not_published(self, site):
     site.send('POST', '/event', event())
@@ -160,14 +177,22 @@ class TestEvents:
     pytest.param(lambda site: site.send('PUT', '/event', event('put', event_id=PRIVATE_EVENT, format='Private', game='New Secret')), id='edit'),
     pytest.param(lambda site: site.send('PUT', '/event', event('put', game='Changed')), id='edit-another-event'),
     pytest.param(lambda site: app.lambda_handler({'action': 'updatePlayerPools'}, None), id='schedule'),
+    pytest.param(lambda site: app.lambda_handler({'action': 'initBootstrap'}, None), id='bootstrap'),
   ])
   def test_private_event_stays_unpublished(self, site, monkeypatch, publish):
     monkeypatch.setattr(app.time, 'sleep', lambda seconds: None)
+    monkeypatch.setattr(app, 'updatePlayersGroupsJson', Mock()) # bootstrap would drop ADMIN, who is not in Cognito
     site.send('POST', '/event', event())
     site.send('POST', '/event', event(event_id=PRIVATE_EVENT, format='Private'))
     site.s3.delete_object(Bucket='frontend-test', Key='events.json') # proves the request below published it again
     publish(site)
     assert site.public_event_ids() == {OPEN_EVENT}
+
+  def test_deleting_an_event_does_not_publish_a_private_one(self, site):
+    site.send('POST', '/event', event())
+    site.send('POST', '/event', event(event_id=PRIVATE_EVENT, format='Private'))
+    site.send('DELETE', '/event', query={'event_id': OPEN_EVENT})
+    assert site.public_event_ids() == set()
 
   def test_host_edit_of_a_private_event_is_not_published(self, site):
     site.send('POST', '/event', event(event_id=PRIVATE_EVENT, format='Private'))
@@ -181,7 +206,9 @@ class TestEvents:
     boto3.resource('dynamodb').Table('events-test').update_item(
       Key={'event_id': OPEN_EVENT}, UpdateExpression='SET admin_note = :n', ExpressionAttributeValues={':n': 'secret'})
     app.updatePublicEventsJson()
-    self.check_fields(site)
+    published = site.public('events.json')
+    site.s3.delete_object(Bucket='frontend-test', Key='events.json') # so the check after every test does not fail too
+    assert set(published[0]) <= PUBLIC_EVENT_FIELDS
 
 
 class TestPlayers:
@@ -215,23 +242,32 @@ class TestPlayers:
 
   def test_full_refresh_from_cognito(self, site):
     user_id = site.add_player()
-    app.updatePlayersGroupsJson()
+    site.send('GET', '/players', query={'refresh': 'yes'})
     site.check_players(user_id)
     assert site.public('players_groups.json')['Users'][user_id]['attrib'] == {'given_name': 'Pat', 'custom:prev_sub': 'previous-id'}
 
 
-def test_only_approved_tutorial_fields_are_published(site):
-  body = every_field('/gametutorial', 'put', bgg_id=1, game='Test Game', type='video', content='https://example.com/video')
-  site.send('PUT', '/gametutorial', body)
-  published = site.public('game_tutorials.json')
-  assert list(published) == ['1']
-  assert set(published['1']) <= PUBLIC_TUTORIAL_FIELDS
+class TestTutorials:
+  @pytest.fixture(autouse=True)
+  def tutorials(self, site):
+    for bgg_id in (1, 2):
+      site.send('PUT', '/gametutorial', every_field(
+        '/gametutorial', 'put', bgg_id=bgg_id, game='Test Game', type='video', content='https://example.com/video'))
+
+  def test_only_approved_fields_are_published(self, site):
+    assert set(site.public('game_tutorials.json')) == {'1', '2'}
+
+  def test_delete(self, site):
+    site.send('DELETE', '/gametutorial', query={'bgg_id': '1'})
+    assert set(site.public('game_tutorials.json')) == {'2'}
+
+  def test_refactor(self, site):
+    app.lambda_handler({'action': 'refactorGameTutorials'}, None)
+    assert set(site.public('game_tutorials.json')) == {'1', '2'}
 
 
-def test_these_are_the_only_public_files(site):
-  """A new public file needs its own test here."""
-  user_id = site.add_player()
-  site.send('POST', '/event', event())
-  site.send('PUT', '/gametutorial', {'bgg_id': 1, 'game': 'Test Game', 'type': 'video', 'content': 'x'})
-  files = {o['Key'] for o in site.s3.list_objects_v2(Bucket='frontend-test')['Contents']}
-  assert files == {'events.json', 'players_groups.json', 'game_tutorials.json'}, user_id
+def test_alert_settings_are_not_published(site):
+  site.s3.put_object(Bucket='backend-test', Key='email_alert_preferences.json', Body=json.dumps(
+    {'rsvp_all_debug': [], 'rsvp_all': [], 'rsvp_hosted': []}))
+  site.send('PUT', '/alerts/player', {'user_id': ADMIN, 'alert_subscriptions': {'rsvp_all': True}})
+  assert ADMIN in site.s3.get_object(Bucket='backend-test', Key='email_alert_preferences.json')['Body'].read().decode()
