@@ -10,9 +10,9 @@ from moto import mock_aws
 
 from manage_events import app
 
-PLAYER = 'player-1'
-OTHER_PLAYER = 'player-2'
-EVENT_ID = 'event-1'
+PLAYER = '00000000-0000-4000-8000-000000000001'
+OTHER_PLAYER = '00000000-0000-4000-8000-000000000002'
+EVENT_ID = '00000000-0000-4000-8000-0000000000e1'
 ORIGIN = 'https://sandbox-events.dissonantconcord.com'
 TOKEN = 'fake-login-token'
 MISSING = object()

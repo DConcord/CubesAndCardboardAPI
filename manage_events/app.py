@@ -9,6 +9,7 @@ import uuid
 import botocore
 import time
 import os
+import re
 import csv
 from copy import deepcopy
 class env:
@@ -37,6 +38,31 @@ class env:
 pull_bgg_pic = False
 
 RSVP_VALUES = ('attending', 'not_attending')
+
+# API Gateway only checks that required query parameters are present, never their values.
+# These rules check the values. Keep them the same as swagger.yaml; tests/unit/test_swagger.py compares them.
+UUID = r'[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+QUERY_RULES = {
+  ('GET', '/events'): {
+    'dateGte': r'\d{4}-\d{2}-\d{2}|all',
+    'dateLte': r'\d{4}-\d{2}-\d{2}|14d|today',
+    'tableType': 'prod',
+  },
+  ('GET', '/event'): {'event_id': UUID},
+  ('DELETE', '/event'): {'event_id': UUID},
+  ('DELETE', '/event/rsvp'): {'event_id': UUID, 'user_id': UUID}, # the handler checks rsvp
+  ('GET', '/players'): {'refresh': 'yes|no', 'user_pool': 'prod'},
+  ('GET', '/activitylogs'): {'startTime': r'\d{0,10}', 'endTime': r'\d{0,10}'},
+  ('DELETE', '/gametutorial'): {'bgg_id': r'\d+'},
+  ('GET', '/alerts/player'): {'user_id': UUID},
+}
+
+def invalid_query_parameter(method, path, params):
+  """Returns the name of the first query parameter whose value is not allowed, or None."""
+  for name, rule in QUERY_RULES.get((method, path), {}).items():
+    if name in params and not re.fullmatch(rule, params[name], re.ASCII):
+      return name
+  return None
 
 class CsvTextBuilder(object):
   def __init__(self):
@@ -165,6 +191,15 @@ def lambda_handler(apiEvent, context):
 
   method = apiEvent['requestContext']['httpMethod']
   api_path = apiEvent['resource']
+
+  invalid = invalid_query_parameter(method, api_path, apiEvent.get('queryStringParameters') or {})
+  if invalid:
+    print(f"WARNING: {method} {api_path} rejected: invalid value for query parameter '{invalid}' from auth_sub '{auth_sub}'")
+    return {
+      'statusCode': 400,
+      'headers': {'Access-Control-Allow-Origin': origin},
+      'body': json.dumps({'message': f'Invalid value for {invalid}'})
+    }
 
   match api_path:
     case '/event':
@@ -575,7 +610,7 @@ def lambda_handler(apiEvent, context):
           if authorize(apiEvent, auth_groups, ['admin'], log_if_false=False): 
             print('Get Players (admin)')
             refresh = 'no'
-            params = apiEvent.get('queryStringParameters', {})
+            params = apiEvent.get('queryStringParameters') or {}
             if params.get('refresh'):
               refresh = params.get('refresh').lower()
 

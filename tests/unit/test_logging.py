@@ -109,7 +109,7 @@ def test_image_wait_failure_is_reported_and_event_is_still_created(monkeypatch, 
 
 @pytest.mark.parametrize('method', ['GET', 'PUT'])
 def test_alert_settings_of_another_player_are_reported(digest, method):
-  response = app.lambda_handler(request('/alerts/player', method, {'user_id': 'player-2'}), None)
+  response = app.lambda_handler(request('/alerts/player', method, {'user_id': '00000000-0000-4000-8000-000000000002'}), None)
   assert response['statusCode'] == 401
   assert [line.startswith('WARNING: Unauthorized') for line in digest()] == [True]
 
