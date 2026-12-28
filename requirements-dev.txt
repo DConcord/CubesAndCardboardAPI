@@ -1,5 +1,6 @@
 # Test tools only. Lambda packages belong in each function's own requirements.txt.
 #   pip install -r requirements-dev.txt
-#   python -m pytest tests/unit/test_rsvp.py
-moto[dynamodb,s3,scheduler,sqs]==5.2.7
+#   python -m pytest tests/unit/test_rsvp.py tests/unit/test_logging.py
+moto[cognitoidp,dynamodb,s3,scheduler,sqs,ssm]==5.2.7
+pillow==12.2.0
 pytest==9.2.0

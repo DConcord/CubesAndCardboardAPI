@@ -1,6 +1,5 @@
 """RSVP tests for manage_events. AWS is faked in memory by moto."""
 import json
-import os
 from datetime import datetime, timedelta
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -8,26 +7,6 @@ from zoneinfo import ZoneInfo
 import boto3
 import pytest
 from moto import mock_aws
-
-# app.py reads its settings when imported. The credentials are fakes, so nothing can reach a real account.
-os.environ.pop('AWS_PROFILE', None)
-os.environ.update({
-  'AWS_ACCESS_KEY_ID': 'testing',
-  'AWS_SECRET_ACCESS_KEY': 'testing',
-  'AWS_SESSION_TOKEN': 'testing',
-  'AWS_DEFAULT_REGION': 'us-east-1',
-  'mode': 'test',
-  'table_name': 'events-test',
-  'table_name_prod': 'events-prod-unused',
-  's3_bucket': 'frontend-test',
-  'backend_bucket': 'backend-test',
-  'rsvp_sqs_url': 'set-by-fixture',
-  'sns_topic': 'unused',
-  'bgg_picture_fn': 'unused',
-  'user_pool_id': 'unused',
-  'user_pool_id_prod': 'unused',
-  'cognito_cloudwatch_role': 'unused',
-})
 
 from manage_events import app
 
