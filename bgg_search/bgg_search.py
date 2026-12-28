@@ -39,13 +39,24 @@ def fetch_thumbnails(bgg_ids):
     items = [items]
   return {item['@id']: item.get('thumbnail', '') for item in items}
 
+def describe_request(event):
+  """Never log the request itself: its headers hold the caller's login token. manage_events has the same helper."""
+  context = event.get('requestContext') or {}
+  return json.dumps({
+    'method': context.get('httpMethod'),
+    'path': event.get('resource'),
+    'origin': event['headers'].get('Origin'),
+    'request_id': context.get('requestId'),
+    'auth_sub': ((context.get('authorizer') or {}).get('claims') or {}).get('sub'),
+  }, default=str)
+
 def lambda_handler(event, context):
   origin = '*'
   if event and 'headers' in event and event['headers'] and 'Origin' in event['headers'] and event['headers']['Origin']:
     origin = event['headers']['Origin']
 
     if origin not in ALLOWED_ORIGINS:
-      print(json.dumps(event))
+      print(describe_request(event))
       print(f"WARNING: origin '{origin}' not allowed")
       return {
         'statusCode': 401,
