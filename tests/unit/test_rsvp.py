@@ -10,9 +10,9 @@ from moto import mock_aws
 
 from manage_events import app
 
-PLAYER = 'player-1'
-OTHER_PLAYER = 'player-2'
-EVENT_ID = 'event-1'
+PLAYER = '00000000-0000-4000-8000-000000000001'
+OTHER_PLAYER = '00000000-0000-4000-8000-000000000002'
+EVENT_ID = '00000000-0000-4000-8000-0000000000e1'
 ORIGIN = 'https://sandbox-events.dissonantconcord.com'
 TOKEN = 'fake-login-token'
 MISSING = object()
@@ -110,7 +110,7 @@ def send(method, rsvp, user_id=PLAYER):
     data['rsvp'] = rsvp
   return app.lambda_handler({
     'resource': '/event/rsvp',
-    'headers': {'Origin': ORIGIN, 'Authorization': TOKEN},
+    'headers': {'Origin': ORIGIN, 'Authorization': TOKEN, 'Content-Type': 'application/json'},
     'requestContext': {
       'httpMethod': method,
       'authorizer': {'claims': {'sub': PLAYER, 'cognito:groups': 'player'}},
