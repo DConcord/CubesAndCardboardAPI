@@ -1,6 +1,7 @@
 # aws s3 cp ./boardgames_ranks.csv s3://dev-cubes-and-cardboard-backend/
 import json
 import os
+import re
 import csv
 import boto3
 import requests
@@ -16,6 +17,8 @@ ALLOWED_ORIGINS = [
   'https://www.cubesandcardboard.net',
   'https://cubesandcardboard.net'
 ]
+
+THRESHOLD_RULE = r'[1-9][0-9]?|100'
 
 _ssm = boto3.client('ssm', region_name='us-east-1')
 _bgg_api_token = _ssm.get_parameter(
@@ -54,6 +57,16 @@ def lambda_handler(event, context):
     'headers': {'Access-Control-Allow-Origin': origin},
     'body': json.dumps({'message': 'Not authorized'})
   }
+
+  # API Gateway does not check query parameter values. Same rule as swagger.yaml
+  threshold = event['queryStringParameters'].get('threshold')
+  if threshold is not None and not re.fullmatch(THRESHOLD_RULE, threshold):
+    print("WARNING: GET /gamesearch rejected: invalid threshold")
+    return {
+      'statusCode': 400,
+      'headers': {'Access-Control-Allow-Origin': origin},
+      'body': json.dumps({'message': 'Invalid value for threshold'}),
+    }
 
   game = event['queryStringParameters']['game'] if 'game' in event['queryStringParameters'] else None
   threshold = int(event['queryStringParameters']['threshold']) if 'threshold' in event['queryStringParameters'] else 80

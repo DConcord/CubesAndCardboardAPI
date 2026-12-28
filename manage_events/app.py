@@ -9,6 +9,7 @@ import uuid
 import botocore
 import time
 import os
+import re
 import csv
 from copy import deepcopy
 class env:
@@ -35,6 +36,43 @@ class env:
   COGNITO_CLOUDWATCH_ROLE = os.environ['cognito_cloudwatch_role']
 
 pull_bgg_pic = False
+
+RSVP_VALUES = ('attending', 'not_attending')
+
+# API Gateway only checks that required query parameters are present, never their values.
+# These rules check the values. Keep them the same as swagger.yaml; tests/unit/test_swagger.py compares them.
+UUID = r'[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+QUERY_RULES = {
+  ('GET', '/events'): {
+    'dateGte': r'\d{4}-\d{2}-\d{2}|all',
+    'dateLte': r'\d{4}-\d{2}-\d{2}|14d|today',
+    'tableType': 'prod',
+  },
+  ('GET', '/event'): {'event_id': UUID},
+  ('DELETE', '/event'): {'event_id': UUID},
+  ('DELETE', '/event/rsvp'): {'event_id': UUID, 'user_id': UUID}, # the handler checks rsvp
+  ('GET', '/players'): {'refresh': 'yes|no', 'user_pool': 'prod'},
+  ('GET', '/activitylogs'): {'startTime': r'\d{0,10}', 'endTime': r'\d{0,10}'},
+  ('DELETE', '/gametutorial'): {'bgg_id': r'\d+'},
+  ('GET', '/alerts/player'): {'user_id': UUID},
+}
+
+def invalid_query_parameter(method, path, params):
+  """Returns the name of the first query parameter whose value is not allowed, or None."""
+  for name, rule in QUERY_RULES.get((method, path), {}).items():
+    if name in params and not re.fullmatch(rule, params[name], re.ASCII):
+      return name
+  return None
+
+def is_json_request(apiEvent):
+  """API Gateway skips its body checks unless Content-Type is exactly application/json, so nothing else is accepted."""
+  values = [
+    value
+    for name, sent in (apiEvent.get('multiValueHeaders') or {k: [v] for k, v in apiEvent['headers'].items()}).items()
+    if name.lower() == 'content-type'
+    for value in sent
+  ]
+  return len(values) == 1 and values[0].split(';')[0].strip() == 'application/json'
 
 class CsvTextBuilder(object):
   def __init__(self):
@@ -163,6 +201,23 @@ def lambda_handler(apiEvent, context):
 
   method = apiEvent['requestContext']['httpMethod']
   api_path = apiEvent['resource']
+
+  if method in ('POST', 'PUT') and not is_json_request(apiEvent):
+    print(f"WARNING: {method} {api_path} rejected: Content-Type is not application/json, from auth_sub '{auth_sub}'")
+    return {
+      'statusCode': 415,
+      'headers': {'Access-Control-Allow-Origin': origin},
+      'body': json.dumps({'message': 'Content-Type must be application/json'})
+    }
+
+  invalid = invalid_query_parameter(method, api_path, apiEvent.get('queryStringParameters') or {})
+  if invalid:
+    print(f"WARNING: {method} {api_path} rejected: invalid value for query parameter '{invalid}' from auth_sub '{auth_sub}'")
+    return {
+      'statusCode': 400,
+      'headers': {'Access-Control-Allow-Origin': origin},
+      'body': json.dumps({'message': f'Invalid value for {invalid}'})
+    }
 
   match api_path:
     case '/event':
@@ -446,6 +501,11 @@ def lambda_handler(apiEvent, context):
         'attending': 'not_attending',
         'not_attending': 'attending'
       }
+      invalid_rsvp = {
+        'statusCode': 400,
+        'headers': {'Access-Control-Allow-Origin': origin},
+        'body': json.dumps({'message': 'Invalid RSVP value'})
+      }
       # Add RSVP
       match method:
         case 'POST':
@@ -454,6 +514,9 @@ def lambda_handler(apiEvent, context):
           if auth_sub != data['user_id']:
             print(f"WARNING: user_id '{data['user_id']}' does not match auth_sub '{auth_sub}'. not authorized")
             return unauthorized
+          if data.get('rsvp') not in RSVP_VALUES:
+            print(f"WARNING: POST /event/rsvp rejected: invalid or missing rsvp value from auth_sub '{auth_sub}'")
+            return invalid_rsvp
           current_event = getEvent(data['event_id'], attributes=['date', 'attending', 'not_attending'])
           response = updateRSVP(data['event_id'], data['user_id'], data['rsvp'])
           if  data['user_id'] in current_event[rsvp_change[data['rsvp']]]:
@@ -491,6 +554,9 @@ def lambda_handler(apiEvent, context):
           if auth_sub != data['user_id']:
             print(f"WARNING: user_id '{data['user_id']}' does not match auth_sub '{auth_sub}'. not authorized")
             return unauthorized
+          if data.get('rsvp') not in RSVP_VALUES:
+            print(f"WARNING: DELETE /event/rsvp rejected: invalid or missing rsvp value from auth_sub '{auth_sub}'")
+            return invalid_rsvp
           current_event = getEvent(data['event_id'], attributes=['date'])
           response = deleteRSVP(data['event_id'], data['user_id'], data['rsvp'])
           rsvp_dict = {
@@ -562,7 +628,7 @@ def lambda_handler(apiEvent, context):
           if authorize(apiEvent, auth_groups, ['admin'], log_if_false=False): 
             print('Get Players (admin)')
             refresh = 'no'
-            params = apiEvent.get('queryStringParameters', {})
+            params = apiEvent.get('queryStringParameters') or {}
             if params.get('refresh'):
               refresh = params.get('refresh').lower()
 
@@ -1382,7 +1448,7 @@ def reserved_event_scheduled_tasks_crud(action, params):
       client.create_schedule(**params)
     except Exception as err:
       if 'ConflictException' in str(err):
-        print('INFO: Create failed with "ConflictException". Trying Update')
+        print('INFO: Schedule already exists. Updating it instead')
         action='update'
         client.update_schedule(**params)
       else: raise
@@ -1391,7 +1457,7 @@ def reserved_event_scheduled_tasks_crud(action, params):
       client.update_schedule(**params)
     except Exception as err:
       if 'ResourceNotFoundException' in str(err):
-        print('INFO: Update failed with "ResourceNotFoundException". Trying Create')
+        print('INFO: Schedule not found. Creating it instead')
         action='create'
         client.create_schedule(**params)
       else: raise
@@ -1400,7 +1466,7 @@ def reserved_event_scheduled_tasks_crud(action, params):
       client.delete_schedule(Name=params['Name'], GroupName=params['GroupName'])
     except Exception as err:
       if 'ResourceNotFoundException' in str(err):
-        print('INFO: Delete failed with "ResourceNotFoundException"')
+        print('INFO: Schedule not found. Nothing to delete')
       else: raise
   else:
     raise Exception(f'Invalid action: {action}')
@@ -1531,7 +1597,7 @@ def waitForBggPic(bgg_id):
 
 def createEvent(eventDict, process_bgg_id_image=True):
   eventDict = deepcopy(eventDict)    
-  event_id = eventDict['event_id'] if 'event_id' in eventDict else str(uuid.uuid4())  # temp: allow supplying event_id for 'Transfer' action. Remove on client side for 'Clone'
+  event_id = eventDict['event_id'] if 'event_id' in eventDict else str(uuid.uuid4())  # React supplies the ID, so a repeated request cannot create a duplicate. 'Transfer' and 'Restore' keep the original ID
   new_event = {
     'event_id': {'S': event_id},
     'event_type': {'S': eventDict['event_type'] if 'event_type' in eventDict else 'GameKnight'},
@@ -1784,6 +1850,8 @@ def updatePlayersGroupsJson(players_groups=None):
 
 
 def updateRSVP(event_id, user_id, rsvp):
+  if rsvp not in RSVP_VALUES:
+    raise ValueError('Invalid RSVP value')
   now_iso_mt = datetime.now(ZoneInfo("America/Denver")).replace(microsecond=0).isoformat()
   if rsvp == 'attending':
     delete = 'not_attending'
@@ -1804,6 +1872,8 @@ def updateRSVP(event_id, user_id, rsvp):
   return response
 
 def deleteRSVP(event_id, user_id, rsvp):
+  if rsvp not in RSVP_VALUES:
+    raise ValueError('Invalid RSVP value')
   now_iso_mt = datetime.now(ZoneInfo("America/Denver")).replace(microsecond=0).isoformat()
   ddb = boto3.resource('dynamodb', region_name='us-east-1')
   table = ddb.Table(env.TABLE_NAME)

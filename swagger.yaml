@@ -17,6 +17,8 @@ x-amazon-apigateway-request-validators:
     validateRequestBody: false
     validateRequestParameters: true
     validateRequestHeaders: true
+# Applies to every route that does not name its own validator
+x-amazon-apigateway-request-validator: full
 x-amazon-apigateway-gateway-responses:
   DEFAULT_4XX:
     responseParameters:
@@ -46,7 +48,8 @@ paths:
           style: form
           schema:
             type: string
-            format: date
+            pattern: '^(\d{4}-\d{2}-\d{2}|all)$'
+            description: 'A date (YYYY-MM-DD), or `all`'
         - name: dateLte
           in: query
           description: Events whose date is less than or equal to this date
@@ -54,7 +57,8 @@ paths:
           style: form
           schema:
             type: string
-            format: date
+            pattern: '^(\d{4}-\d{2}-\d{2}|14d|today)$'
+            description: 'A date (YYYY-MM-DD), `14d` (two weeks ago) or `today`'
         - name: tableType
           in: query
           description: Specify the Table to query (applicalbe only for migrating events from prod into dev)
@@ -114,22 +118,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -166,7 +171,8 @@ paths:
           description: Get event info
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
           # content:
           #   application/json:
           #     schema:
@@ -175,7 +181,8 @@ paths:
           description: bad input parameter
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -196,6 +203,7 @@ paths:
       description: Create event
       operationId: createEvent
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -211,14 +219,14 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                event_id: # Ignored if supplied for new event (generated in lambda)
+                event_id: # Optional for a new event. React supplies it, so a repeated request cannot create a duplicate
                   type: string
                   format: uuid
                 event_type:
                   type: string
-                date:
+                date: # A date or date-time. API Gateway does not check `format: date`, so this is a pattern
                   type: string
-                  format: date
+                  pattern: '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$'
                 host:
                   type: string
                 organizer:
@@ -268,6 +276,7 @@ paths:
                   type: array
                   items:
                     type: object
+                    additionalProperties: false
                     properties:
                       place:
                         type: integer
@@ -282,17 +291,20 @@ paths:
           description: event created
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
         "400":
           description: "invalid input, object invalid"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
         "409":
           description: an existing event already exists
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -327,7 +339,8 @@ paths:
           description: event doesn't already exist
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -342,6 +355,7 @@ paths:
       operationId: updateEvent
       x-amazon-apigateway-request-validator: body-headers
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -363,9 +377,9 @@ paths:
                   format: uuid
                 event_type:
                   type: string
-                date:
+                date: # A date or date-time. API Gateway does not check `format: date`, so this is a pattern
                   type: string
-                  format: date
+                  pattern: '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$'
                 host:
                   type: string
                 organizer:
@@ -415,6 +429,7 @@ paths:
                   type: array
                   items:
                     type: object
+                    additionalProperties: false
                     properties:
                       place:
                         type: integer
@@ -440,22 +455,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -478,30 +494,27 @@ paths:
       description: Add RSVP for authenticated player
       operationId: updateRsvp
       x-amazon-apigateway-request-validator: body-headers
-      parameters:
-        - name: event_id
-          in: body
-          description: Event ID
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: user_id
-          in: body
-          description: Player id
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: rsvp
-          in: body
-          description: RSVP status
-          required: true
-          schema:
-            type: string
-            enum:
-              - not_attending
-              - attending
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              required:
+                - event_id
+                - user_id
+                - rsvp
+              type: object
+              additionalProperties: false
+              properties:
+                event_id:
+                  type: string
+                  format: uuid
+                user_id:
+                  type: string
+                  format: uuid
+                rsvp:
+                  type: string
+                  enum: [attending, not_attending]
       responses:
         "201":
           description: RSVP added
@@ -528,14 +541,14 @@ paths:
             type: string
             format: uuid
         - name: user_id
-          in: body
+          in: query
           description: Player id
           required: true
           schema:
             type: string
             format: uuid
         - name: rsvp
-          in: body
+          in: query
           description: RSVP status
           required: true
           schema:
@@ -554,22 +567,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -600,7 +614,15 @@ paths:
           description: Full Refresh from Cognito
           required: false
           schema:
-            type: boolean
+            type: string
+            enum: ["yes", "no"]
+        - name: user_pool
+          in: query
+          description: Read the prod user pool instead of this environment's. Admins only, and only with refresh=yes
+          required: false
+          schema:
+            type: string
+            enum: [prod]
       responses:
         "200":
           description: list all players
@@ -613,22 +635,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -652,24 +675,13 @@ paths:
         Import a bulk of players
       operationId: importPlayers
       x-amazon-apigateway-request-validator: body-headers
-      # consumes:
-      #   - application/json
-      # parameters:
-      #   - in: body
-      #     name: playersList
-      #     required: true
-      #     schema:
-      #       type: array
-      #       items:
-      #         type: string
-      consumes:
-        - "application/json"
-      parameters:
-        - in: "body"
-          name: "jsonBodyList"
-          required: true
-          schema:
-            $ref: "#/definitions/jsonBodyList"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              # API Gateway silently ignores a list described here, so it has to be a named schema
+              $ref: "#/components/schemas/PlayerIds"
       responses:
         "200":
           description: import players bulk
@@ -683,22 +695,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -723,6 +736,7 @@ paths:
       x-amazon-apigateway-request-validator: body-headers
       operationId: createPlayer
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -765,6 +779,7 @@ paths:
       x-amazon-apigateway-request-validator: body-headers
       operationId: updatePlayer
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -805,22 +820,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -845,6 +861,7 @@ paths:
       x-amazon-apigateway-request-validator: body-headers
       operationId: updatePlayerSelf
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -889,22 +906,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -927,14 +945,22 @@ paths:
       summary: Get Activity Logs
       description: Get Activity Logs
       operationId: GetActivityLogs
-      # x-amazon-apigateway-request-validator: params-headers
-      # parameters:
-      #   - name: refresh
-      #     in: query
-      #     description: Full Refresh from Cognito
-      #     required: false
-      #     schema:
-      #       type: boolean
+      x-amazon-apigateway-request-validator: params-headers
+      parameters:
+        - name: startTime
+          in: query
+          description: Unix time in seconds. Defaults to an hour ago
+          required: false
+          schema:
+            type: string
+            pattern: '^\d{0,10}$'
+        - name: endTime
+          in: query
+          description: Unix time in seconds. Defaults to now
+          required: false
+          schema:
+            type: string
+            pattern: '^\d{0,10}$'
       responses:
         "200":
           description: Get Activity Logs
@@ -947,22 +973,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -992,16 +1019,14 @@ paths:
           description: Search for BGG ID
           required: true
           schema:
-            type:
-              type: string
+            type: string
         - name: threshold
           in: query
           description: fuzzy match threshold
           required: false
           schema:
-            type:
-              type: string
-              pattern: "(^[1-9][0-9]?$|^100$)"
+            type: string
+            pattern: "(^[1-9][0-9]?$|^100$)"
       responses:
         "200":
           description: Game Search
@@ -1014,22 +1039,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1071,6 +1097,7 @@ paths:
       operationId: updateGameTutorial
       x-amazon-apigateway-request-validator: body-headers
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -1096,12 +1123,14 @@ paths:
           description: updated
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
         "400":
           description: "invalid input, object invalid"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -1134,7 +1163,8 @@ paths:
           description: bad input parameter
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -1142,22 +1172,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1193,22 +1224,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1232,6 +1264,7 @@ paths:
       description: |
         List game knight event email alert subscriptions/preferences for a specific player.
       operationId: getAlertsPlayer
+      x-amazon-apigateway-request-validator: params-headers
       parameters:
         - name: user_id
           in: query
@@ -1260,6 +1293,7 @@ paths:
       operationId: putAlertsPlayer
       x-amazon-apigateway-request-validator: body-headers
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -1274,6 +1308,14 @@ paths:
                   format: uuid
                 alert_subscriptions:
                   type: object
+                  additionalProperties: false
+                  properties:
+                    rsvp_all_debug:
+                      type: boolean
+                    rsvp_all:
+                      type: boolean
+                    rsvp_hosted:
+                      type: boolean
       responses:
         "201":
           description: event updated
@@ -1285,22 +1327,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1318,6 +1361,14 @@ paths:
 
 components:
   schemas:
+    Empty:
+      type: object
+      title: Empty Schema
+    PlayerIds:
+      type: array
+      items:
+        type: string
+        format: uuid
     NewEvent:
       required:
         - event_type
@@ -1328,7 +1379,7 @@ components:
         - registered
       type: object
       properties:
-        event_id: # Ignored if supplied for new event (generated in lambda)
+        event_id: # Optional for a new event. React supplies it, so a repeated request cannot create a duplicate
           type: string
           format: uuid
         event_type:
@@ -1377,11 +1428,3 @@ components:
           description: Admin-supplied image URL; bypasses BGG API image fetch when present
         migrated:
           type: boolean
-definitions:
-  Empty:
-    type: object
-    title: Empty Schema
-  jsonBodyList:
-    type: "array"
-    items:
-      type: "string"

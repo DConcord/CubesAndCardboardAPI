@@ -57,6 +57,21 @@ sam build --config-env dev && sam deploy --config-env dev && date
 
 ## Prod
 
+**First, `swagger.yaml` must be fully enforced and tested.** Deploy the same commit to sandbox, then run the three checks below. Do not deploy to prod if any of them fails. See "Request enforcement" in `api.md` in the architecture repo.
+
+```
+python -m pytest tests/unit/test_swagger.py
+python tests/deployed/check_enforcement.py sandbox
+```
+
+Then, in `CubesAndCardboardReact`, run the signed-in browser tests against sandbox:
+
+```
+npm run e2e
+```
+
+Then deploy:
+
 ```
 aws s3 cp ./rsvp_alerts_ts/template.html s3://prod-cubes-and-cardboard-backend && \
 sam build --config-env prod && sam deploy --config-env prod && date
@@ -65,6 +80,22 @@ sam build --config-env prod && sam deploy --config-env prod && date
 ```
 --confirm-changeset
 ```
+
+# Changing the API contract
+
+Every route in `swagger.yaml` must be fully enforced. When you add or change one:
+
+- Describe a JSON body with `requestBody`, and set `additionalProperties: false` on every object, including nested ones. A list must be a named schema under `components`, because API Gateway silently ignores one described inline.
+- Add a rule for each query parameter to `QUERY_RULES` in `manage_events/app.py`. API Gateway only checks that required ones are present.
+- Run the three checks listed under Prod.
+
+`CubesAndCardboardReact` tests its event requests against this repo's `swagger.yaml` at one pinned commit. Changing `swagger.yaml` here does not move that pin.
+
+1. Get the `swagger.yaml` change onto this repo's `dev` branch.
+2. In `CubesAndCardboardReact`, run `npm run contract:update`, which pins the latest `dev` and shows what changed. Run the tests and commit `contract/source.json`.
+3. In each environment, deploy the API before a React version that sends new fields. `/event` rejects fields it does not know.
+
+When removing a field, do the reverse: deploy React without it first.
 
 # Test Locally
 
