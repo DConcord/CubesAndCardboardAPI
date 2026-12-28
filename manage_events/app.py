@@ -968,7 +968,6 @@ def lambda_handler(apiEvent, context):
                 UserAttributes=attrib_changes,
                 AccessToken=data['accessToken']
               )
-              print(json.dumps(attrib_response, default=ddb_default))
             except Exception as e:
               # The error's own text can quote the token or a personal detail, so log only its type
               print(f"ERROR: update_user_attributes failed for {data.get('user_id')}: {type(e).__name__}")

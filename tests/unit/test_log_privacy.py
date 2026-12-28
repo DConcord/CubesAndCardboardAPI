@@ -1,5 +1,6 @@
 """Checks that login tokens and personal details never reach the logs. AWS is faked in memory by moto."""
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import boto3
@@ -139,7 +140,7 @@ def test_profile_update_without_changes(players, logs):
 
 def test_successful_profile_update(players, logs, monkeypatch):
   cognito = Mock()
-  cognito.update_user_attributes.return_value = {'CodeDeliveryDetailsList': []}
+  cognito.update_user_attributes.return_value = {'CodeDeliveryDetailsList': [{'Destination': SECRETS['new email']}]}
   cognito.admin_get_user.return_value = {'Username': PLAYER, 'UserAttributes': [
     {'Name': 'sub', 'Value': PLAYER}, {'Name': 'given_name', 'Value': SECRETS['name']},
     {'Name': 'email', 'Value': SECRETS['new email']},
@@ -156,3 +157,12 @@ def test_player_with_missing_details(logs):
   with pytest.raises(SystemExit):
     app.reduceUserAttrib({'Users': {PLAYER: user}, 'Groups': {}})
   assert PLAYER in logs()
+
+
+def test_failed_thumbnail_request(logs, monkeypatch):
+  # requests quotes a header it rejects, such as an API token saved with a line break
+  monkeypatch.setattr(bgg_search, '_bgg_api_token', SECRETS['access token'] + '\n')
+  monkeypatch.chdir(Path(bgg_search.__file__).parent)
+  response = bgg_search.lambda_handler({'queryStringParameters': {'game': 'Brass: Birmingham'}}, None)
+  assert response['statusCode'] == 200
+  assert 'Failed to fetch thumbnails: InvalidHeader' in logs()

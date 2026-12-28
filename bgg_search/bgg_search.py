@@ -96,7 +96,7 @@ def lambda_handler(event, context):
       for result in top_results:
         result['thumbnail'] = thumbnails.get(result['id'], '')
     except Exception as e:
-      print(f"Failed to fetch thumbnails: {e}")
+      print(f"Failed to fetch thumbnails: {type(e).__name__}") # the error's own text can quote the API token
       for result in top_results:
         result['thumbnail'] = ''
 
