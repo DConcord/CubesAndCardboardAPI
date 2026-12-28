@@ -118,22 +118,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -170,7 +171,8 @@ paths:
           description: Get event info
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
           # content:
           #   application/json:
           #     schema:
@@ -179,7 +181,8 @@ paths:
           description: bad input parameter
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -288,17 +291,20 @@ paths:
           description: event created
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
         "400":
           description: "invalid input, object invalid"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
         "409":
           description: an existing event already exists
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -333,7 +339,8 @@ paths:
           description: event doesn't already exist
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -448,22 +455,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -559,22 +567,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -626,22 +635,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -685,22 +695,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -809,22 +820,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -894,22 +906,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -960,22 +973,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1025,22 +1039,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1108,12 +1123,14 @@ paths:
           description: updated
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
         "400":
           description: "invalid input, object invalid"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -1146,7 +1163,8 @@ paths:
           description: bad input parameter
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
       x-amazon-apigateway-integration:
         uri:
           Fn::Sub: "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageEventsFunction.Arn}/invocations"
@@ -1154,22 +1172,23 @@ paths:
         type: aws_proxy
 
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1205,22 +1224,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1307,22 +1327,23 @@ paths:
         httpMethod: POST
         type: aws_proxy
     options:
-      consumes:
-        - application/json
-      produces:
-        - application/json
       responses:
         "200":
           description: "200 response"
-          schema:
-            $ref: "#/definitions/Empty"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
           headers:
             Access-Control-Allow-Origin:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Methods:
-              type: string
+              schema:
+                type: string
             Access-Control-Allow-Headers:
-              type: string
+              schema:
+                type: string
       security:
         - NONE: []
       x-amazon-apigateway-integration:
@@ -1340,6 +1361,9 @@ paths:
 
 components:
   schemas:
+    Empty:
+      type: object
+      title: Empty Schema
     PlayerIds:
       type: array
       items:
@@ -1404,7 +1428,3 @@ components:
           description: Admin-supplied image URL; bypasses BGG API image fetch when present
         migrated:
           type: boolean
-definitions:
-  Empty:
-    type: object
-    title: Empty Schema

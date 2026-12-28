@@ -7,6 +7,7 @@ import boto3
 import pytest
 import yaml
 from moto import mock_aws
+from openapi_spec_validator import OpenAPIV30SpecValidator
 
 from manage_events import app
 
@@ -84,6 +85,12 @@ def lambda_rule(method, path, name):
   if (path, name) == ('/gamesearch', 'threshold'):
     return bgg_search.THRESHOLD_RULE
   return app.QUERY_RULES.get((method, path), {}).get(name)
+
+
+def test_swagger_is_valid_openapi():
+  # API Gateway silently skips parts it cannot read
+  problems = [f"{list(e.absolute_path)}: {e.message}" for e in OpenAPIV30SpecValidator(SWAGGER).iter_errors()]
+  assert problems == []
 
 
 @pytest.mark.parametrize('method, path, route', ROUTES)
