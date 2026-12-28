@@ -56,6 +56,16 @@ def open_objects(schema, where='body'):
     yield from open_objects(schema['items'], f'{where}[]')
 
 
+def unenforced_formats(schema, where='body'):
+  schema = resolve(schema)
+  if schema.get('format') not in (None, 'uuid', 'email', 'uri'):
+    yield f"{where}: {schema['format']}"
+  for name, child in schema.get('properties', {}).items():
+    yield from unenforced_formats(child, f'{where}.{name}')
+  if 'items' in schema:
+    yield from unenforced_formats(schema['items'], f'{where}[]')
+
+
 def allowed_by_swagger(schema, value):
   if 'enum' in schema:
     return value in schema['enum']
@@ -94,6 +104,7 @@ def test_body_is_described_where_api_gateway_reads_it(method, path, route):
     schema = route['requestBody']['content']['application/json']['schema']
     assert '$ref' in schema or schema['type'] == 'object', 'API Gateway ignores a list unless it is a named schema'
     assert list(open_objects(schema)) == [], 'these accept unknown fields'
+    assert list(unenforced_formats(schema)) == [], 'API Gateway does not check these formats, so use a pattern'
 
 
 @pytest.mark.parametrize('method, path, parameter', QUERY)
@@ -158,3 +169,19 @@ def test_body_that_is_not_sent_as_json_is_rejected(method, path, content_type):
 def test_every_content_type_header_counts(values, accepted):
   event = {'headers': {'Content-Type': values[-1]}, 'multiValueHeaders': {'Content-Type': values}}
   assert app.is_json_request(event) is accepted
+
+
+@pytest.mark.parametrize('date, accepted', [
+  ('2026-06-20', True),
+  ('2026-06-20T18:00', True),
+  ('2026-06-20T18:00:00-06:00', True),
+  ('2026-06-20T18:00:00.000Z', True),
+  ('placeholder', False),
+  ('', False),
+  ('2026-13-20', False),
+  ('2026-06-20 18:00', False),
+])
+@pytest.mark.parametrize('method', ['post', 'put'])
+def test_event_date(method, date, accepted):
+  schema = SWAGGER['paths']['/event'][method]['requestBody']['content']['application/json']['schema']
+  assert bool(re.search(schema['properties']['date']['pattern'], date)) is accepted
