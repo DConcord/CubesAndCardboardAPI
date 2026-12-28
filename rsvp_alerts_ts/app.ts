@@ -245,7 +245,8 @@ export const lambdaHandler = async (lambdaEvent: APIGatewayProxyEvent): Promise<
       GetS3Object("email_alert_preferences.json", BACKEND_BUCKET),
       GetS3Object("template.html", BACKEND_BUCKET),
     ]);
-    console.log("%j", { RetrieveS3: RetrieveS3 });
+    // Do not log the files: players_groups.json holds everyone's email address and phone number
+    console.log("%j", { RetrieveS3: RetrieveS3.map((file) => file.status) });
     const events: ExistingGameKnightEvent[] = RetrieveS3[0].status === "fulfilled" && JSON.parse(RetrieveS3[0].value);
     const players_groups: PlayersGroups = RetrieveS3[1].status === "fulfilled" && JSON.parse(RetrieveS3[1].value);
     const email_alert_preferences: AllEmailAlertPreferences =
@@ -265,15 +266,19 @@ export const lambdaHandler = async (lambdaEvent: APIGatewayProxyEvent): Promise<
       const retrievedEvents = await Promise.allSettled(getEventPromises);
       console.log("%j", { retrievedEvents: retrievedEvents });
       for (const result of retrievedEvents) {
-        if (result.status === "fulfilled") {
-          if (result.value) eventsDict[result.value.event_id] = result.value;
-          else console.error(result);
-        } else console.error("%j", result);
+        // getEvent already logged any event that was not found, or that could not be read
+        if (result.status === "fulfilled" && result.value) eventsDict[result.value.event_id] = result.value;
       }
     }
 
+    // The messages are already off the queue, so one missing event must not stop the alerts for the others
+    const rsvps = rsvpLogs.filter((log) => log.event_id in eventsDict);
+    if (rsvps.length < rsvpLogs.length)
+      console.log(`Skipped ${rsvpLogs.length - rsvps.length} RSVPs whose event is not available`);
+    if (rsvps.length === 0) return { statusCode: 200, body: JSON.stringify({ message: "No RSVPs to report" }) };
+
     // Sort RSVP Logs by Event Date (but preserves original order of operations otherwise)
-    rsvpLogs.sort(function (a, b) {
+    rsvps.sort(function (a, b) {
       if (eventsDict[a.event_id].date < eventsDict[b.event_id].date) return -1;
       if (eventsDict[a.event_id].date > eventsDict[b.event_id].date) return 1;
       return 0;
@@ -281,7 +286,7 @@ export const lambdaHandler = async (lambdaEvent: APIGatewayProxyEvent): Promise<
 
     const rsvpFinal: RsvpFinalType = {};
     const rsvpDebug: { [key: string]: string[] } = {};
-    for (const log of rsvpLogs) {
+    for (const log of rsvps) {
       const timestamp = new Date(log.timestamp).toLocaleString("en-US", {
         timeZone: "America/Denver",
         timeStyle: "short",
@@ -392,8 +397,8 @@ export const lambdaHandler = async (lambdaEvent: APIGatewayProxyEvent): Promise<
         ? ""
         : Object.entries(rsvpDebug)
             .map(([event, sentences]) => {
-              let _string = `<div class="game">${event}</div>`;
-              const _sentences = sentences.map((sentence) => `<div class="rsvp">${sentence}</div>`).join("");
+              let _string = `<div class="game">${escapeHtml(event)}</div>`;
+              const _sentences = sentences.map((sentence) => `<div class="rsvp">${escapeHtml(sentence)}</div>`).join("");
               return _string + _sentences;
             })
             .join("") + "<br><br>";
@@ -483,10 +488,10 @@ async function formatEventRsvps(
     .map(([event_id, eventRsvps]) => {
       const event = eventsDict[event_id];
       const event_str = `${event.game} (${formatIsoDate(event.date)})`;
-      const _string = `<div class="game">${event_str}</div>`;
+      const _string = `<div class="game">${escapeHtml(event_str)}</div>`;
       const _sentences = Object.entries(eventRsvps)
         .map(([user_id, rsvp]) => {
-          return `<div class="rsvp">${rsvp.finalSentence}</div>`.replaceAll(
+          return `<div class="rsvp">${escapeHtml(rsvp.finalSentence)}</div>`.replaceAll(
             /((not )?attending|undecided)/gm,
             "<b>$1</b>"
           );
@@ -503,7 +508,8 @@ async function formatEventRsvps(
   const rsvpFinalHtmlCss = htmlTemplate
     .replace("{{Title}}", `${MODE == "dev" ? "Dev " : ""}Game Knight Events RSVP notification`)
     .replace("{{Preheader}}", `${timestamp}`)
-    .replace("{{Body}}", `<h3>${timestamp}</h3>${extraHtmlBody}${rsvpHtmlBody}`)
+    // A function, because "$" has a special meaning in replacement text and names can contain it
+    .replace("{{Body}}", () => `<h3>${timestamp}</h3>${extraHtmlBody}${rsvpHtmlBody}`)
     .replace("{{Footer}}", footer);
   const rsvpFinalHtml = await inlineCss(rsvpFinalHtmlCss, { url: " ", removeStyleTags: true });
 
@@ -529,6 +535,16 @@ async function formatEventRsvps(
     }Events website (https://${websiteFQDN[MODE]})`;
 
   return { textBody: rsvpFinalText, htmlBody: rsvpFinalHtml };
+}
+
+// Player and game names are typed by people, so they must not be able to add links or formatting to an email
+function escapeHtml(text: string) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function formatIsoDate(isoString: string) {

@@ -40,6 +40,9 @@ const files: Record<string, string> = {
 
 let logs: string[];
 let sentTo: string[];
+let htmlBodies: string[];
+let textBodies: string[];
+let databaseError: Error | undefined;
 let rejectedAddress: string | undefined;
 
 // Lines the digest would report. Lambda puts the log level at the start of each line.
@@ -63,23 +66,35 @@ function run(rsvps: Rsvp[]) {
   return lambdaHandler({} as Parameters<typeof lambdaHandler>[0]);
 }
 
+function useFiles(contents: Record<string, string>) {
+  mock.method(S3Client.prototype, "send", async (command: any) => ({
+    Body: { transformToString: async () => contents[command.input.Key] },
+  }));
+}
+
 beforeEach(() => {
   mock.restoreAll();
   logs = [];
   sentTo = [];
+  htmlBodies = [];
+  textBodies = [];
+  databaseError = undefined;
   rejectedAddress = undefined;
   for (const [method, level] of [["log", "INFO"], ["warn", "WARN"], ["error", "ERROR"]] as const) {
     mock.method(console, method, (...args: unknown[]) => logs.push(`${level}\t${format(...args)}`));
   }
-  mock.method(S3Client.prototype, "send", async (command: any) => ({
-    Body: { transformToString: async () => files[command.input.Key] },
-  }));
+  useFiles(files);
   // No event is found in the database
-  mock.method(DynamoDBClient.prototype, "send", async () => ({}));
+  mock.method(DynamoDBClient.prototype, "send", async () => {
+    if (databaseError) throw databaseError;
+    return {};
+  });
   mock.method(SESv2Client.prototype, "send", async (command: any) => {
     const [address] = command.input.Destination.ToAddresses;
     if (address === rejectedAddress) throw new Error("test rejection");
     sentTo.push(address);
+    htmlBodies.push(command.input.Content.Simple.Body.Html.Data);
+    textBodies.push(command.input.Content.Simple.Body.Text.Data);
     return {};
   });
 });
@@ -101,8 +116,7 @@ test("reports a failed email and still sends the others", async () => {
   assert.match(failures[0], /test rejection/);
 });
 
-// Known bug: the run fails and none of the alerts are sent. Remove "todo" when it is fixed.
-test("a deleted event does not stop alerts for other events", { todo: true }, async () => {
+test("a deleted event does not stop alerts for other events", async () => {
   const response = await run([
     { event_id: "deleted-event", user_id: "player-1" },
     { event_id: "event-1", user_id: "player-1" },
@@ -110,4 +124,54 @@ test("a deleted event does not stop alerts for other events", { todo: true }, as
   assert.equal(response.statusCode, 200);
   assert.deepEqual(sentTo.sort(), ["host-1@example.com", "player-1@example.com", "player-2@example.com"]);
   assert.deepEqual(digest(), []);
+});
+
+test("sends nothing when every event was deleted", async () => {
+  useFiles({ ...files, "email_alert_preferences.json": JSON.stringify({ rsvp_all_debug: ["host-1"], rsvp_all: ["host-1"], rsvp_hosted: [] }) });
+  const response = await run([{ event_id: "deleted-event", user_id: "player-1" }]);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(sentTo, []);
+  assert.deepEqual(digest(), []);
+});
+
+test("an event that cannot be read is reported, and other events still send", async () => {
+  databaseError = new Error("test database failure");
+  const response = await run([
+    { event_id: "private-event", user_id: "player-1" },
+    { event_id: "event-1", user_id: "player-1" },
+  ]);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(sentTo.sort(), ["host-1@example.com", "player-1@example.com", "player-2@example.com"]);
+  assert.ok(digest().some((line) => line.includes("test database failure")));
+});
+
+test("does not log email addresses", async () => {
+  await run([{ event_id: "event-1", user_id: "player-1" }]);
+  assert.deepEqual(logs.filter((line) => line.includes("@example.com")), []);
+});
+
+test("names cannot add formatting or links to an email", async () => {
+  const name = `<a href="https://bad.example">Al</a> & 'Bo' $& $1`;
+  const escaped = "&lt;a href=&quot;https://bad.example&quot;&gt;Al&lt;/a&gt; &amp; &#39;Bo&#39; $&amp; $1";
+  const players = JSON.parse(files["players_groups.json"]);
+  players.Users["player-1"].attrib.given_name = name;
+  useFiles({
+    ...files,
+    "events.json": JSON.stringify([
+      { event_id: "event-1", game: `${name} game`, date: "2030-01-01T18:00:00-07:00", host: "host-1" },
+    ]),
+    "players_groups.json": JSON.stringify(players),
+    "email_alert_preferences.json": JSON.stringify({ rsvp_all_debug: ["host-1"], rsvp_all: [], rsvp_hosted: [] }),
+  });
+  const response = await run([{ event_id: "event-1", user_id: "player-1" }]);
+  assert.equal(response.statusCode, 200);
+  assert.equal(htmlBodies.length, 1);
+  // inline-css may write the same characters in another form, so compare them decoded once
+  const decode = (html: string) =>
+    html.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll(/&#(39|x27);|&apos;/g, "'").replaceAll("&amp;", "&");
+  assert.ok(!htmlBodies[0].includes('<a href="https://bad.example"'), htmlBodies[0]);
+  // The game and the player each appear in the detailed list and in the summary
+  assert.equal(decode(htmlBodies[0]).split(decode(escaped)).length - 1, 4, htmlBodies[0]);
+  // The plain text version has no HTML to escape
+  assert.ok(!textBodies[0].includes("&lt;"));
 });
