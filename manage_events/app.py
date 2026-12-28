@@ -36,6 +36,8 @@ class env:
 
 pull_bgg_pic = False
 
+RSVP_VALUES = ('attending', 'not_attending')
+
 class CsvTextBuilder(object):
   def __init__(self):
     self.csv_string = []
@@ -446,6 +448,11 @@ def lambda_handler(apiEvent, context):
         'attending': 'not_attending',
         'not_attending': 'attending'
       }
+      invalid_rsvp = {
+        'statusCode': 400,
+        'headers': {'Access-Control-Allow-Origin': origin},
+        'body': json.dumps({'message': 'Invalid RSVP value'})
+      }
       # Add RSVP
       match method:
         case 'POST':
@@ -454,6 +461,9 @@ def lambda_handler(apiEvent, context):
           if auth_sub != data['user_id']:
             print(f"WARNING: user_id '{data['user_id']}' does not match auth_sub '{auth_sub}'. not authorized")
             return unauthorized
+          if data.get('rsvp') not in RSVP_VALUES:
+            print(f"WARNING: POST /event/rsvp rejected: invalid or missing rsvp value from auth_sub '{auth_sub}'")
+            return invalid_rsvp
           current_event = getEvent(data['event_id'], attributes=['date', 'attending', 'not_attending'])
           response = updateRSVP(data['event_id'], data['user_id'], data['rsvp'])
           if  data['user_id'] in current_event[rsvp_change[data['rsvp']]]:
@@ -491,6 +501,9 @@ def lambda_handler(apiEvent, context):
           if auth_sub != data['user_id']:
             print(f"WARNING: user_id '{data['user_id']}' does not match auth_sub '{auth_sub}'. not authorized")
             return unauthorized
+          if data.get('rsvp') not in RSVP_VALUES:
+            print(f"WARNING: DELETE /event/rsvp rejected: invalid or missing rsvp value from auth_sub '{auth_sub}'")
+            return invalid_rsvp
           current_event = getEvent(data['event_id'], attributes=['date'])
           response = deleteRSVP(data['event_id'], data['user_id'], data['rsvp'])
           rsvp_dict = {
@@ -1784,6 +1797,8 @@ def updatePlayersGroupsJson(players_groups=None):
 
 
 def updateRSVP(event_id, user_id, rsvp):
+  if rsvp not in RSVP_VALUES:
+    raise ValueError('Invalid RSVP value')
   now_iso_mt = datetime.now(ZoneInfo("America/Denver")).replace(microsecond=0).isoformat()
   if rsvp == 'attending':
     delete = 'not_attending'
@@ -1804,6 +1819,8 @@ def updateRSVP(event_id, user_id, rsvp):
   return response
 
 def deleteRSVP(event_id, user_id, rsvp):
+  if rsvp not in RSVP_VALUES:
+    raise ValueError('Invalid RSVP value')
   now_iso_mt = datetime.now(ZoneInfo("America/Denver")).replace(microsecond=0).isoformat()
   ddb = boto3.resource('dynamodb', region_name='us-east-1')
   table = ddb.Table(env.TABLE_NAME)
