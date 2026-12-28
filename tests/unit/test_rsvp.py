@@ -110,7 +110,7 @@ def send(method, rsvp, user_id=PLAYER):
     data['rsvp'] = rsvp
   return app.lambda_handler({
     'resource': '/event/rsvp',
-    'headers': {'Origin': ORIGIN, 'Authorization': TOKEN},
+    'headers': {'Origin': ORIGIN, 'Authorization': TOKEN, 'Content-Type': 'application/json'},
     'requestContext': {
       'httpMethod': method,
       'authorizer': {'claims': {'sub': PLAYER, 'cognito:groups': 'player'}},

@@ -39,6 +39,23 @@ SAMPLES = [
 ]
 
 
+def resolve(schema):
+  if '$ref' in schema:
+    return SWAGGER['components']['schemas'][schema['$ref'].removeprefix('#/components/schemas/')]
+  return schema
+
+
+def open_objects(schema, where='body'):
+  schema = resolve(schema)
+  if schema.get('type') == 'object' or 'properties' in schema:
+    if schema.get('additionalProperties') is not False or not schema.get('properties'):
+      yield where
+    for name, child in schema.get('properties', {}).items():
+      yield from open_objects(child, f'{where}.{name}')
+  if 'items' in schema:
+    yield from open_objects(schema['items'], f'{where}[]')
+
+
 def allowed_by_swagger(schema, value):
   if 'enum' in schema:
     return value in schema['enum']
@@ -73,7 +90,10 @@ def test_body_is_described_where_api_gateway_reads_it(method, path, route):
   assert all(p['in'] in ('query', 'path', 'header') for p in route.get('parameters', []))
   if method in ('POST', 'PUT'):
     assert route['requestBody']['required'] is True
-    assert route['requestBody']['content']['application/json']['schema']
+    assert list(route['requestBody']['content']) == ['application/json']
+    schema = route['requestBody']['content']['application/json']['schema']
+    assert '$ref' in schema or schema['type'] == 'object', 'API Gateway ignores a list unless it is a named schema'
+    assert list(open_objects(schema)) == [], 'these accept unknown fields'
 
 
 @pytest.mark.parametrize('method, path, parameter', QUERY)
@@ -112,3 +132,29 @@ def test_invalid_query_value_is_rejected(method, path, name):
 def test_invalid_threshold_is_rejected(threshold):
   response = bgg_search.lambda_handler({'queryStringParameters': {'game': 'Catan', 'threshold': threshold}}, None)
   assert response['statusCode'] == 400
+
+
+@pytest.mark.parametrize('content_type', [None, '', 'text/plain', 'Application/JSON', 'application/jsonx', 'application/x-www-form-urlencoded'])
+@pytest.mark.parametrize('method, path', [p.values[:2] for p in ROUTES if p.values[0] in ('POST', 'PUT')])
+def test_body_that_is_not_sent_as_json_is_rejected(method, path, content_type):
+  response = app.lambda_handler({
+    'resource': path,
+    'headers': {'Origin': ORIGIN, **({} if content_type is None else {'content-type': content_type})},
+    'requestContext': {
+      'httpMethod': method,
+      'authorizer': {'claims': {'sub': PLAYER, 'cognito:groups': 'admin'}},
+    },
+    'body': '{}',
+    'queryStringParameters': None,
+  }, None)
+  assert response['statusCode'] == 415
+
+
+@pytest.mark.parametrize('values, accepted', [
+  (['application/json'], True),
+  (['application/json; charset=utf-8'], True),
+  (['text/plain', 'application/json'], False),
+])
+def test_every_content_type_header_counts(values, accepted):
+  event = {'headers': {'Content-Type': values[-1]}, 'multiValueHeaders': {'Content-Type': values}}
+  assert app.is_json_request(event) is accepted

@@ -57,6 +57,7 @@ Resources:
     Properties:
       Name: !FindInMap [EnvMap, !Ref Mode, ApiGatewayName]
       StageName: !Ref Stage
+      FailOnWarnings: true # Stop the deployment if API Gateway has a problem with swagger.yaml
       MethodSettings:
         - LoggingLevel: INFO
           ResourcePath: "/*" # allows for logging on any resource

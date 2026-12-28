@@ -38,7 +38,7 @@ def aws_error(code):
 def request(resource, method, data, groups='player'):
   return {
     'resource': resource,
-    'headers': {'Origin': ORIGIN},
+    'headers': {'Origin': ORIGIN, 'Content-Type': 'application/json'},
     'requestContext': {
       'httpMethod': method,
       'authorizer': {'claims': {'sub': PLAYER, 'cognito:groups': groups}},

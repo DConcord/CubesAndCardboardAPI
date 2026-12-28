@@ -273,6 +273,7 @@ paths:
                   type: array
                   items:
                     type: object
+                    additionalProperties: false
                     properties:
                       place:
                         type: integer
@@ -421,6 +422,7 @@ paths:
                   type: array
                   items:
                     type: object
+                    additionalProperties: false
                     properties:
                       place:
                         type: integer
@@ -668,10 +670,8 @@ paths:
         content:
           application/json:
             schema:
-              type: array
-              items:
-                type: string
-                format: uuid
+              # API Gateway silently ignores a list described here, so it has to be a named schema
+              $ref: "#/components/schemas/PlayerIds"
       responses:
         "200":
           description: import players bulk
@@ -1288,6 +1288,14 @@ paths:
                   format: uuid
                 alert_subscriptions:
                   type: object
+                  additionalProperties: false
+                  properties:
+                    rsvp_all_debug:
+                      type: boolean
+                    rsvp_all:
+                      type: boolean
+                    rsvp_hosted:
+                      type: boolean
       responses:
         "201":
           description: event updated
@@ -1332,6 +1340,11 @@ paths:
 
 components:
   schemas:
+    PlayerIds:
+      type: array
+      items:
+        type: string
+        format: uuid
     NewEvent:
       required:
         - event_type

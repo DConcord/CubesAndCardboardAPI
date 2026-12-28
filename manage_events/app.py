@@ -64,6 +64,16 @@ def invalid_query_parameter(method, path, params):
       return name
   return None
 
+def is_json_request(apiEvent):
+  """API Gateway skips its body checks unless Content-Type is exactly application/json, so nothing else is accepted."""
+  values = [
+    value
+    for name, sent in (apiEvent.get('multiValueHeaders') or {k: [v] for k, v in apiEvent['headers'].items()}).items()
+    if name.lower() == 'content-type'
+    for value in sent
+  ]
+  return len(values) == 1 and values[0].split(';')[0].strip() == 'application/json'
+
 class CsvTextBuilder(object):
   def __init__(self):
     self.csv_string = []
@@ -191,6 +201,14 @@ def lambda_handler(apiEvent, context):
 
   method = apiEvent['requestContext']['httpMethod']
   api_path = apiEvent['resource']
+
+  if method in ('POST', 'PUT') and not is_json_request(apiEvent):
+    print(f"WARNING: {method} {api_path} rejected: Content-Type is not application/json, from auth_sub '{auth_sub}'")
+    return {
+      'statusCode': 415,
+      'headers': {'Access-Control-Allow-Origin': origin},
+      'body': json.dumps({'message': 'Content-Type must be application/json'})
+    }
 
   invalid = invalid_query_parameter(method, api_path, apiEvent.get('queryStringParameters') or {})
   if invalid:
