@@ -6,6 +6,7 @@ import shutil
 import os
 import botocore
 import json
+import uuid
 
 _ssm = boto3.client('ssm', region_name='us-east-1')
 _bgg_api_token = _ssm.get_parameter(
@@ -30,6 +31,10 @@ def lambda_handler(event, context):
         if key_exists(s3, bucket, f'{bgg_id}.png'):
           print(f"{bgg_id}.png already exists")
           continue
+        # Lambda keeps /tmp between runs, so an earlier download would be uploaded again instead of the new image
+        for old_file in (f"/tmp/{bgg_id}_original.png", f"/tmp/{bgg_id}.png"):
+          if os.path.exists(old_file):
+            os.remove(old_file)
         retrieve_bgg_image(bgg_id, pic_url)
 
         # Resize
@@ -65,7 +70,8 @@ def lambda_handler(event, context):
             DistributionId=os.environ['CLOUDFRONT_DISTRIBUTION_ID'],
             InvalidationBatch={
               'Paths': {'Quantity': 1, 'Items': [f'/{bgg_id}.png']},
-              'CallerReference': str(bgg_id)
+              # Must be different every time: CloudFront ignores a repeated reference
+              'CallerReference': f'{bgg_id}-{uuid.uuid4()}'
             }
           )
           print(f"CloudFront invalidation created for /{bgg_id}.png")

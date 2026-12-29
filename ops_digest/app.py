@@ -11,6 +11,7 @@ Schedule: daily at noon Mountain Time (EventBridge ScheduleV2,
 ScheduleExpressionTimezone: America/Denver handles DST automatically).
 """
 
+import html
 import os
 import time
 from datetime import datetime, timezone, timedelta
@@ -87,7 +88,7 @@ def build_html_digest(findings, date_str):
         fn_name = log_group.split("/")[-1]
         count = len(lines)
         samples = "".join(
-            f"<li><code style='word-break:break-all'>{line[:300]}</code></li>"
+            f"<li><code style='word-break:break-all'>{html.escape(line[:300])}</code></li>"
             for line in lines[:5]
         )
         rows += f"""
@@ -162,13 +163,11 @@ def lambda_handler(event, context):
     if findings:
         total = sum(len(v) for v in findings.values())
         subject = f"[{MODE}] Daily Ops Digest \u2014 {date_str} ({total} issue{'s' if total != 1 else ''})"
-        html = build_html_digest(findings, date_str)
-        send_email(subject, html)
+        send_email(subject, build_html_digest(findings, date_str))
         print(f"Sent error digest: {len(findings)} log group(s) with {total} total matches")
     elif is_friday:
         subject = f"[{MODE}] Weekly All Clear \u2014 {date_str}"
-        html = build_html_allclear(date_str)
-        send_email(subject, html)
+        send_email(subject, build_html_allclear(date_str))
         print("Sent weekly all-clear email")
     else:
         print(f"No errors found and today is not Friday — nothing to send")
