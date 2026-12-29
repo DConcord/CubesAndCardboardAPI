@@ -1,13 +1,15 @@
-# aws s3 cp ./boardgames_ranks.csv s3://dev-cubes-and-cardboard-backend/
 import json
 import os
 import re
 import csv
-from functools import lru_cache
+import io
+import time
 from pathlib import Path
 import boto3
 import requests
 import xmltodict
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 # from thefuzz import fuzz
 from rapidfuzz import fuzz
 
@@ -29,11 +31,39 @@ _bgg_api_token = _ssm.get_parameter(
     WithDecryption=True
 )['Parameter']['Value']
 
-@lru_cache(maxsize=1)
+# The bgg_ranks Lambda keeps this file up to date. The bundled copy is only used if it cannot be read
+RANKS_BUCKET = os.environ.get('RANKS_BUCKET')
+RANKS_KEY = os.environ.get('RANKS_KEY')
+BUNDLED_RANKS = Path(__file__).with_name('boardgames_ranks.csv')
+RANKS_CHECK_SECONDS = 3600
+
+_s3 = boto3.client('s3', region_name='us-east-1', config=Config(connect_timeout=3, read_timeout=8, retries={'total_max_attempts': 2}))
+_ranks = {'rows': None, 'etag': None, 'checked': 0}
+
+def read_rows(file):
+  return list(csv.DictReader(io.TextIOWrapper(file, encoding='utf-8', newline='')))
+
 def load_ranks():
-  """Reads the rankings once, on the first search, and keeps them for later requests. Do not change the rows."""
-  with open(Path(__file__).with_name('boardgames_ranks.csv'), newline='', encoding='utf-8') as file:
-    return list(csv.DictReader(file))
+  """Keeps the rankings in memory, and checks once an hour for a newer file. Do not change the rows."""
+  if _ranks['rows'] is not None and time.time() - _ranks['checked'] < RANKS_CHECK_SECONDS:
+    return _ranks['rows']
+  _ranks['checked'] = time.time()
+  if RANKS_BUCKET:
+    try:
+      only_if_newer = {'IfNoneMatch': _ranks['etag']} if _ranks['etag'] else {}
+      response = _s3.get_object(Bucket=RANKS_BUCKET, Key=RANKS_KEY, **only_if_newer)
+      body = io.BytesIO(response['Body'].read())
+      _ranks['rows'] = None # frees the old rows first: both copies may not fit in memory
+      _ranks['rows'], _ranks['etag'] = read_rows(body), response['ETag']
+    except (BotoCoreError, ClientError) as e:
+      code = e.response['Error']['Code'] if isinstance(e, ClientError) else type(e).__name__
+      if code not in ('304', 'NotModified'):
+        using = 'the bundled copy' if _ranks['rows'] is None else 'the copy in memory'
+        print(f'WARNING: could not read the BGG rankings from S3 ({code}), using {using}')
+  if _ranks['rows'] is None:
+    with open(BUNDLED_RANKS, 'rb') as file:
+      _ranks['rows'] = read_rows(file)
+  return _ranks['rows']
 
 def fetch_thumbnails(bgg_ids):
   ids_str = ','.join(str(i) for i in bgg_ids)
@@ -121,15 +151,6 @@ def lambda_handler(event, context):
   }
   # print(json.dumps(sorted(results, key=lambda k: k['partial_ratio']), indent=2))
 
-# # def lambda_handler()
-
-
-# def getS3Object(bucket_name, file_path, decode='utf-8'):
-#   s3 = boto3.resource('s3')
-#   content_object = s3.Object(bucket_name, file_path)
-#   file_content = content_object.get()['Body'].read().decode(decode)
-#   return file_content
-
 if __name__ == '__main__':
 
 
@@ -137,7 +158,6 @@ if __name__ == '__main__':
 
   results = []
   bgg_ranks = csv.DictReader(open("boardgames_ranks.csv"))
-  # bgg_ranks = csv.DictReader(getS3Object('dev-cubes-and-cardboard-backend', 'boardgames_ranks.csv'))
   # print(bgg_ranks.fieldnames)
   for row in bgg_ranks:
     match = fuzz.token_sort_ratio(search.lower(), row['name'].lower())

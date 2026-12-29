@@ -2,7 +2,7 @@
 Daily ops digest Lambda.
 
 Queries CloudWatch Logs Insights for errors/warnings across all Lambda log groups,
-then:
+and checks that the BGG rankings are being updated, then:
   - Any day: if errors found, sends a digest email with details.
   - Friday: if no errors, sends a brief "All clear" weekly summary.
   - Other days, no errors: sends nothing.
@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone, timedelta
 
 import boto3
+from botocore.exceptions import ClientError
 
 MODE = os.environ["MODE"]
 ALERT_EMAIL_PARAM = os.environ["ALERT_EMAIL_PARAM"]
@@ -27,7 +28,13 @@ LOG_GROUPS = [
     f"/aws/lambda/BggSearch_{MODE}",
     f"/aws/lambda/RetrieveBGGImage_{MODE}",
     f"/aws/lambda/rsvp_alerts_{MODE}",
+    f"/aws/lambda/BggRanksRefresh_{MODE}",
 ]
+
+# The logs cannot show a refresh that never ran, so the age of its file is checked too
+RANKS_BUCKET = os.environ["RANKS_BUCKET"]
+RANKS_KEY = os.environ["RANKS_KEY"]
+RANKS_MAX_AGE_DAYS = int(os.environ["RANKS_MAX_AGE_DAYS"])
 
 FROM_DOMAIN = "mail.cubesandcardboard.net" if MODE == "prod" else "mail.dissonantconcord.com"
 FROM_EMAIL = f"Ops Digest <alert@{FROM_DOMAIN}>"
@@ -35,6 +42,7 @@ FROM_EMAIL = f"Ops Digest <alert@{FROM_DOMAIN}>"
 _ssm = boto3.client("ssm", region_name="us-east-1")
 _logs = boto3.client("logs", region_name="us-east-1")
 _ses = boto3.client("sesv2", region_name="us-east-1")
+_s3 = boto3.client("s3", region_name="us-east-1")
 
 # Read alert email at cold start
 _alert_email = _ssm.get_parameter(Name=ALERT_EMAIL_PARAM)["Parameter"]["Value"]
@@ -44,7 +52,7 @@ def query_log_group(log_group, start_epoch_sec, end_epoch_sec):
     """Run a Logs Insights query on one log group. Returns list of matched lines."""
     query = (
         "fields @timestamp, @message"
-        " | filter @message like /(?i)(ERROR|Exception|Traceback|Failed|WARN)/"
+        " | filter @message like /(?i)(ERROR|Exception|Traceback|Failed|WARN|timed out)/"
         " | sort @timestamp desc"
         " | limit 20"
     )
@@ -79,6 +87,17 @@ def query_log_group(log_group, start_epoch_sec, end_epoch_sec):
         if msg.strip():
             lines.append(f"[{ts}] {msg.strip()}")
     return lines
+
+
+def check_ranks_age(now):
+    """Returns a line to report if the BGG rankings are missing or out of date."""
+    try:
+        updated = _s3.head_object(Bucket=RANKS_BUCKET, Key=RANKS_KEY)["LastModified"]
+    except ClientError as e:
+        return [f"Could not check the BGG rankings in S3 ({e.response['Error']['Code']}). 404 means they were never saved"]
+    if now - updated > timedelta(days=RANKS_MAX_AGE_DAYS):
+        return [f"The BGG rankings were last updated on {updated:%Y-%m-%d}, more than {RANKS_MAX_AGE_DAYS} days ago"]
+    return []
 
 
 def build_html_digest(findings, date_str):
@@ -123,7 +142,7 @@ def build_html_allclear(date_str):
     fn_list = "".join(f"<li>{lg.split('/')[-1]}</li>" for lg in LOG_GROUPS)
     return f"""<html><body style="font-family:sans-serif;color:#333;max-width:600px;margin:0 auto;padding:16px">
 <h2 style="color:#27ae60">&#10003; [{MODE}] Weekly All Clear &mdash; {date_str}</h2>
-<p>No errors or warnings detected in any Lambda log group in the past 24 hours.</p>
+<p>No errors or warnings detected in any Lambda log group in the past 24 hours, and the BGG rankings are up to date.</p>
 <p><strong>Functions monitored:</strong></p>
 <ul>{fn_list}</ul>
 <p style="color:#999;font-size:12px;margin-top:24px">
@@ -159,6 +178,9 @@ def lambda_handler(event, context):
         lines = query_log_group(lg, start_sec, end_sec)
         if lines:
             findings[lg] = lines
+    ranks_problem = check_ranks_age(now)
+    if ranks_problem:
+        findings["BGG rankings file"] = ranks_problem
 
     if findings:
         total = sum(len(v) for v in findings.values())

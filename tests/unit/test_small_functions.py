@@ -36,11 +36,13 @@ class TestSearch:
     assert results[0]['partial_ratio'] == 100
     assert results[0]['thumbnail'] == ''
 
-  def test_reads_the_rankings_once_and_does_not_change_them(self):
-    bgg_search.load_ranks.cache_clear()
+  def test_reads_the_rankings_once_and_does_not_change_them(self, monkeypatch):
+    monkeypatch.setitem(bgg_search._ranks, 'rows', None)
+    reads = Mock(side_effect=bgg_search.read_rows)
+    monkeypatch.setattr(bgg_search, 'read_rows', reads)
     first = self.search('Brass: Birmingham')
     assert self.search('Brass: Birmingham') == first
-    assert bgg_search.load_ranks.cache_info().misses == 1
+    assert reads.call_count == 1
     assert not any('partial_ratio' in row or 'thumbnail' in row for row in bgg_search.load_ranks())
 
   def test_length_limit(self):
@@ -101,10 +103,11 @@ def test_digest_shortens_before_escaping():
 
 
 @pytest.mark.parametrize('weekday, lines, subject', [
-  ('2030-01-03', ['ERROR one'], '[test] Daily Ops Digest — 2030-01-03 (4 issues)'),
+  ('2030-01-03', ['ERROR one'], '[test] Daily Ops Digest — 2030-01-03 (5 issues)'),
   ('2030-01-04', [], '[test] Weekly All Clear — 2030-01-04'),
 ])
 def test_digest_is_sent(monkeypatch, weekday, lines, subject):
+  monkeypatch.setattr(digest_app, 'check_ranks_age', lambda now: [])
   sent = Mock()
   monkeypatch.setattr(digest_app, 'send_email', sent)
   monkeypatch.setattr(digest_app, 'query_log_group', lambda *args: lines)
