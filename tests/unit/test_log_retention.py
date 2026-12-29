@@ -26,7 +26,7 @@ def limits(logs):
 
 def test_sets_the_agreed_limits(logs):
   script.main(['--apply'])
-  assert limits(logs) == {HISTORY: 2557, **{name: 90 for name in ALERTS}, **{name: 365 for name in OTHERS}}
+  assert limits(logs) == {HISTORY: 2557, **{name: 90 for name in ALERTS}, **{name: 731 for name in OTHERS}}
 
 
 def test_preview_changes_nothing(logs, capsys):
@@ -50,7 +50,7 @@ def test_refuses_another_account(logs, monkeypatch):
 
 
 def test_stops_if_a_named_group_is_missing(logs):
-  """A renamed activity log would otherwise get the one-year limit and lose its history."""
+  """A renamed activity log would otherwise get the two-year limit and lose its history."""
   logs.delete_log_group(logGroupName=HISTORY)
   with pytest.raises(SystemExit):
     script.main(['--apply'])

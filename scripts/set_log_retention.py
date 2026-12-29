@@ -18,7 +18,7 @@ ACCOUNT = '569879156317'
 REGION = 'us-east-1'
 DAY = 24 * 60 * 60
 
-DEFAULT_DAYS = 365
+DEFAULT_DAYS = 731  # 2 years
 DAYS = {
   # The site's Logs page reads its history from this group, and there is no other copy
   '/aws/lambda/manage_events_prod': 2557,
