@@ -48,7 +48,7 @@ let rejectedAddress: string | undefined;
 // Lines the digest would report. Lambda puts the log level at the start of each line.
 const digest = () => logs.filter((line) => digestFilter.test(line));
 
-function run(rsvps: Rsvp[]) {
+function run(rsvps: Rsvp[], handler = lambdaHandler) {
   const Messages = rsvps.map((rsvp) => ({
     ReceiptHandle: "handle",
     Body: JSON.stringify({
@@ -63,7 +63,7 @@ function run(rsvps: Rsvp[]) {
     }),
   }));
   mock.method(SQSClient.prototype, "send", async () => ({ Messages }));
-  return lambdaHandler({} as Parameters<typeof lambdaHandler>[0]);
+  return handler({} as Parameters<typeof lambdaHandler>[0]);
 }
 
 function useFiles(contents: Record<string, string>) {
@@ -205,3 +205,25 @@ test("names cannot add formatting or links to an email", async () => {
   assert.ok(textBodies[0].includes("<a href="), textBodies[0]);
   assert.ok(textBodies[0].includes("</a> & 'Bo' $& $1"), textBodies[0]);
 });
+
+for (const [mode, site] of [
+  ["sandbox", "sandbox-events.dissonantconcord.com"],
+  ["dev", "eventsdev.dissonantconcord.com"],
+  ["prod", "events.cubesandcardboard.net"],
+]) {
+  test(`links to the ${mode} site`, async () => {
+    const before = process.env.MODE;
+    try {
+      // app.ts reads MODE when it loads, so load it again for each environment
+      process.env.MODE = mode;
+      delete require.cache[require.resolve("./app")];
+      await run([{ event_id: "event-1", user_id: "player-1" }], require("./app").lambdaHandler);
+    } finally {
+      if (before === undefined) delete process.env.MODE;
+      else process.env.MODE = before;
+    }
+    assert.equal(htmlBodies.length, 3);
+    for (const html of htmlBodies) assert.ok(html.includes(`href="https://${site}"`), html);
+    for (const text of textBodies) assert.ok(text.includes(`(https://${site})`), text);
+  });
+}
