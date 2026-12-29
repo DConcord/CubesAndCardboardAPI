@@ -118,7 +118,8 @@ def test_body_is_described_where_api_gateway_reads_it(method, path, route):
 def test_lambda_checks_the_same_query_values_as_swagger(method, path, parameter):
   rule = lambda_rule(method, path, parameter['name'])
   if (path, parameter['name']) == ('/gamesearch', 'game'):
-    return # free text
+    assert parameter['schema']['maxLength'] == bgg_search.MAX_GAME_LENGTH
+    return # any text up to that length
   assert rule, 'API Gateway does not check query values, so the Lambda must'
   for value in SAMPLES:
     assert bool(re.fullmatch(rule, value, re.ASCII)) == allowed_by_swagger(parameter['schema'], value), value

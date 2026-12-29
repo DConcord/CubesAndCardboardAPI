@@ -3,6 +3,8 @@ import json
 import os
 import re
 import csv
+from functools import lru_cache
+from pathlib import Path
 import boto3
 import requests
 import xmltodict
@@ -19,12 +21,19 @@ ALLOWED_ORIGINS = [
 ]
 
 THRESHOLD_RULE = r'[1-9][0-9]?|100'
+MAX_GAME_LENGTH = 200 # same limit as swagger.yaml
 
 _ssm = boto3.client('ssm', region_name='us-east-1')
 _bgg_api_token = _ssm.get_parameter(
     Name=os.environ['BGG_API_TOKEN_PARAM'],
     WithDecryption=True
 )['Parameter']['Value']
+
+@lru_cache(maxsize=1)
+def load_ranks():
+  """Reads the rankings once, on the first search, and keeps them for later requests. Do not change the rows."""
+  with open(Path(__file__).with_name('boardgames_ranks.csv'), newline='', encoding='utf-8') as file:
+    return list(csv.DictReader(file))
 
 def fetch_thumbnails(bgg_ids):
   ids_str = ','.join(str(i) for i in bgg_ids)
@@ -39,13 +48,24 @@ def fetch_thumbnails(bgg_ids):
     items = [items]
   return {item['@id']: item.get('thumbnail', '') for item in items}
 
+def describe_request(event):
+  """Never log the request itself: its headers hold the caller's login token. manage_events has the same helper."""
+  context = event.get('requestContext') or {}
+  return json.dumps({
+    'method': context.get('httpMethod'),
+    'path': event.get('resource'),
+    'origin': event['headers'].get('Origin'),
+    'request_id': context.get('requestId'),
+    'auth_sub': ((context.get('authorizer') or {}).get('claims') or {}).get('sub'),
+  }, default=str)
+
 def lambda_handler(event, context):
   origin = '*'
   if event and 'headers' in event and event['headers'] and 'Origin' in event['headers'] and event['headers']['Origin']:
     origin = event['headers']['Origin']
 
     if origin not in ALLOWED_ORIGINS:
-      print(json.dumps(event))
+      print(describe_request(event))
       print(f"WARNING: origin '{origin}' not allowed")
       return {
         'statusCode': 401,
@@ -58,7 +78,7 @@ def lambda_handler(event, context):
     'body': json.dumps({'message': 'Not authorized'})
   }
 
-  # API Gateway does not check query parameter values. Same rule as swagger.yaml
+  # API Gateway does not check query parameter values. Same rules as swagger.yaml
   threshold = event['queryStringParameters'].get('threshold')
   if threshold is not None and not re.fullmatch(THRESHOLD_RULE, threshold):
     print("WARNING: GET /gamesearch rejected: invalid threshold")
@@ -69,14 +89,19 @@ def lambda_handler(event, context):
     }
 
   game = event['queryStringParameters']['game'] if 'game' in event['queryStringParameters'] else None
+  if game and len(game) > MAX_GAME_LENGTH:
+    print(f"WARNING: GET /gamesearch rejected: game is longer than {MAX_GAME_LENGTH} characters")
+    return {
+      'statusCode': 400,
+      'headers': {'Access-Control-Allow-Origin': origin},
+      'body': json.dumps({'message': 'Invalid value for game'}),
+    }
   threshold = int(event['queryStringParameters']['threshold']) if 'threshold' in event['queryStringParameters'] else 80
   results = []
-  bgg_ranks = csv.DictReader(open("boardgames_ranks.csv"))
-  for row in bgg_ranks:
+  for row in load_ranks():
     match = fuzz.token_sort_ratio(game.lower(), row['name'].lower())
     if match > threshold:
-      row['partial_ratio'] = match
-      results.append(row)
+      results.append({**row, 'partial_ratio': match})
 
   top_results = results[:5]
   if top_results:
@@ -85,7 +110,7 @@ def lambda_handler(event, context):
       for result in top_results:
         result['thumbnail'] = thumbnails.get(result['id'], '')
     except Exception as e:
-      print(f"Failed to fetch thumbnails: {e}")
+      print(f"Failed to fetch thumbnails: {type(e).__name__}") # the error's own text can quote the API token
       for result in top_results:
         result['thumbnail'] = ''
 

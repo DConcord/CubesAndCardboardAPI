@@ -1020,6 +1020,7 @@ paths:
           required: true
           schema:
             type: string
+            maxLength: 200
         - name: threshold
           in: query
           description: fuzzy match threshold
