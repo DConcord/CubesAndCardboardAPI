@@ -9,7 +9,7 @@ import inlineCss from "inline-css";
 
 import * as yaml from "js-yaml";
 
-type MODES = "prod" | "dev";
+type MODES = "prod" | "dev" | "sandbox";
 
 // Pull Environment Variables supplied by Lambda (or default dev values if running locally)
 const MODE: MODES = process.env.MODE ? (process.env.MODE as MODES) : "dev";
@@ -560,9 +560,10 @@ function formatIsoDate(isoString: string) {
   });
 }
 
-const websiteFQDN = {
+const websiteFQDN: Record<MODES, string> = {
   prod: "events.cubesandcardboard.net",
   dev: "eventsdev.dissonantconcord.com",
+  sandbox: "sandbox-events.dissonantconcord.com",
 };
 
 type LogType = {
