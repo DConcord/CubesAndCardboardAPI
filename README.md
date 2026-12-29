@@ -81,6 +81,35 @@ sam build --config-env prod && sam deploy --config-env prod && date
 --confirm-changeset
 ```
 
+# BGG rankings
+
+Game search reads `bgg_ranks/boardgames_ranks.csv` in each environment's backend bucket. `BggRanksRefresh` downloads a new one from BGG, and saves it only if it passes the checks in `bgg_ranks/validate.py`. Searches pick it up within an hour.
+
+| Environment | Runs (Mountain Time) | Updates |
+|---|---|---|
+| sandbox | Mondays, 9:00 | every week |
+| dev | Mondays, 9:30 | every week |
+| prod | second Thursday of the month, 9:00 | every month |
+
+If a run fails, search keeps the last good file and the noon ops digest reports it. In prod, an alarm also sends an email right away: fix the cause, then run it by hand, or it waits until the next month. The digest also reports a file that is too old, in case the refresh never ran.
+
+Update now:
+
+```
+aws lambda invoke --region us-east-1 --function-name BggRanksRefresh_sandbox /dev/stdout
+```
+
+Go back to an earlier file (old versions are kept for 30 days):
+
+```
+aws s3api list-object-versions --bucket prod-cubes-and-cardboard-backend --prefix bgg_ranks/ \
+  --query 'Versions[].[VersionId,LastModified,Size]' --output table
+aws s3api copy-object --bucket prod-cubes-and-cardboard-backend --key bgg_ranks/boardgames_ranks.csv \
+  --copy-source "prod-cubes-and-cardboard-backend/bgg_ranks/boardgames_ranks.csv?versionId=VERSION_ID"
+```
+
+The copy in `bgg_search/` is only a fallback for when S3 cannot be read. Using it logs a warning.
+
 # Changing the API contract
 
 Every route in `swagger.yaml` must be fully enforced. When you add or change one:
@@ -157,6 +186,17 @@ aws ssm put-parameter \
 ```
 
 To rotate an existing token, add `--overwrite`.
+
+BGG login — global, not per-environment. Only `BggRanksRefresh` uses it, because BGG does not accept the API token for the rankings file. Use an account made for this, not a personal one. In zsh, this keeps the password off the screen and out of the shell history:
+
+```
+read "BGG_USERNAME?BGG username: "; read -s "BGG_PASSWORD?BGG password: "; echo
+aws ssm put-parameter --region us-east-1 --type SecureString --name "/cubesandcardboard/bgg/username" --value "$BGG_USERNAME"
+aws ssm put-parameter --region us-east-1 --type SecureString --name "/cubesandcardboard/bgg/password" --value "$BGG_PASSWORD"
+unset BGG_USERNAME BGG_PASSWORD
+```
+
+To change them, add `--overwrite`. The next run uses the new values without a deploy.
 
 Ops alert email — global, not per-environment (used by CloudWatch Alarms SNS and OpsDigest Lambda):
 

@@ -36,6 +36,9 @@ Mappings:
       OwnerTag: EventsAPI
       StackName: GameKnightsEventsAPI
       UserPoolEnv: prod
+      # The second Thursday of each month. Sandbox and dev run every Monday, so they show problems first
+      RanksSchedule: "cron(0 9 ? * 5#2 *)"
+      RanksMaxAgeDays: "37" # older than this is reported in the daily digest
     dev:
       # CloudFrontS3Bucket: cdkstack-bucketdevff8a9acd-pine3ubqpres
       EventsTableName: game_events_dev
@@ -43,6 +46,8 @@ Mappings:
       OwnerTag: DevEventsAPI
       StackName: DEVGameKnightsEventsAPI
       UserPoolEnv: prod
+      RanksSchedule: "cron(30 9 ? * MON *)"
+      RanksMaxAgeDays: "9" # older than this is reported in the daily digest
     sandbox:
       # CloudFrontS3Bucket:
       EventsTableName: game_events_sandbox
@@ -50,6 +55,8 @@ Mappings:
       OwnerTag: SandboxEventsAPI
       StackName: SandboxGameKnightsEventsAPI
       UserPoolEnv: sandbox
+      RanksSchedule: "cron(0 9 ? * MON *)"
+      RanksMaxAgeDays: "9" # older than this is reported in the daily digest
 
 Resources:
   EventsApiGateway:
@@ -153,6 +160,24 @@ Resources:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub "${Mode}-cubes-and-cardboard-backend"
+      # Allows a bad file to be rolled back. email_alert_preferences.json is the only copy of everyone's choices
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            ExpiredObjectDeleteMarker: true
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+          # Holds email addresses and phone numbers, so old copies go sooner. S3 uses the shorter time when two rules match
+          - Id: DeleteOldPlayerDetails
+            Status: Enabled
+            Prefix: players_groups.json
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
       Tags:
         - Key: Owner
           Value: !FindInMap [EnvMap, !Ref Mode, OwnerTag]
@@ -640,9 +665,18 @@ Resources:
       Environment:
         Variables:
           BGG_API_TOKEN_PARAM: /cubesandcardboard/bgg/api-token
+          RANKS_BUCKET: !Ref BackendBucket
+          RANKS_KEY: &RanksKey bgg_ranks/boardgames_ranks.csv
       Policies:
         - SSMParameterReadPolicy:
             ParameterName: cubesandcardboard/bgg/api-token
+        - Statement: &ReadRanks
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${BackendBucket.Arn}/bgg_ranks/*"
+            - Effect: Allow
+              Action: s3:ListBucket # without this, a missing file is reported as "access denied"
+              Resource: !GetAtt BackendBucket.Arn
       Events:
         GameSearch:
           Type: Api
@@ -660,6 +694,46 @@ Resources:
             Method: OPTIONS
             Auth:
               Authorizer: NONE
+
+  BggRanksRefreshFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "BggRanksRefresh_${Mode}"
+      CodeUri: bgg_ranks/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      MemorySize: 1024
+      Timeout: 180
+      Environment:
+        Variables:
+          BGG_USERNAME_PARAM: /cubesandcardboard/bgg/username
+          BGG_PASSWORD_PARAM: /cubesandcardboard/bgg/password
+          RANKS_BUCKET: !Ref BackendBucket
+          RANKS_KEY: *RanksKey
+      EventInvokeConfig:
+        MaximumRetryAttempts: 1 # more could lock the BGG account if the password is wrong
+      Events:
+        RefreshSchedule:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub "bgg_ranks_refresh_schedule_${Mode}"
+            ScheduleExpression: !FindInMap [EnvMap, !Ref Mode, RanksSchedule]
+            ScheduleExpressionTimezone: America/Denver
+            Description: !Sub "Updates the BGG rankings for ${Mode}, before the daily ops digest at noon"
+      Policies:
+        - SSMParameterReadPolicy:
+            ParameterName: cubesandcardboard/bgg/username
+        - SSMParameterReadPolicy:
+            ParameterName: cubesandcardboard/bgg/password
+        - Statement: *ReadRanks
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${BackendBucket.Arn}/bgg_ranks/*"
+      Tags:
+        Owner: !FindInMap [EnvMap, !Ref Mode, OwnerTag]
 
   RsvpAlertsFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -824,6 +898,27 @@ Resources:
       OKActions:
         - !Ref OpsAlertsTopic
 
+  BggRanksRefreshErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsProd
+    Properties:
+      AlarmName: bgg_ranks_refresh_prod_errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BggRanksRefreshFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlertsTopic
+      OKActions:
+        - !Ref OpsAlertsTopic
+
   RetrieveBGGImageErrorAlarm:
     Type: AWS::CloudWatch::Alarm
     Condition: IsProd
@@ -881,6 +976,9 @@ Resources:
         Variables:
           MODE: !Ref Mode
           ALERT_EMAIL_PARAM: /cubesandcardboard/ops/alert-email
+          RANKS_BUCKET: !Ref BackendBucket
+          RANKS_KEY: *RanksKey
+          RANKS_MAX_AGE_DAYS: !FindInMap [EnvMap, !Ref Mode, RanksMaxAgeDays]
       Events:
         DailySchedule:
           Type: ScheduleV2
@@ -892,6 +990,7 @@ Resources:
       Policies:
         - SSMParameterReadPolicy:
             ParameterName: cubesandcardboard/ops/alert-email
+        - Statement: *ReadRanks
         - Statement:
             - Effect: Allow
               Action:
