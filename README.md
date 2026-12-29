@@ -81,6 +81,17 @@ sam build --config-env prod && sam deploy --config-env prod && date
 --confirm-changeset
 ```
 
+# Log retention
+
+`scripts/set_log_retention.py` sets how long CloudWatch keeps each log group, including the CDK ones. Deploys do not set this, so run it after adding a function.
+
+**A limit permanently deletes older logs.** Run the preview first:
+
+```
+python scripts/set_log_retention.py
+python scripts/set_log_retention.py --apply
+```
+
 # BGG rankings
 
 Game search reads `bgg_ranks/boardgames_ranks.csv` in each environment's backend bucket. `BggRanksRefresh` downloads a new one from BGG, and saves it only if it passes the checks in `bgg_ranks/validate.py`. Searches pick it up within an hour.
