@@ -74,6 +74,24 @@ def is_json_request(apiEvent):
   ]
   return len(values) == 1 and values[0].split(';')[0].strip() == 'application/json'
 
+def describe_request(apiEvent):
+  """
+  Returns what troubleshooting needs from a request, as JSON. Never log the request itself: its headers hold the
+  caller's login token, its body can hold their access token, and requestContext holds their name and email address.
+  """
+  apiEvent = apiEvent or {}
+  if 'requestContext' not in apiEvent: # invoked directly, by a schedule or by hand
+    return json.dumps({'action': apiEvent.get('action'), 'keys': sorted(apiEvent)}, default=str)
+  context = apiEvent['requestContext'] or {}
+  headers = {name.lower(): value for name, value in (apiEvent.get('headers') or {}).items()}
+  return json.dumps({
+    'method': context.get('httpMethod'),
+    'path': apiEvent.get('resource'),
+    'origin': headers.get('origin'),
+    'request_id': context.get('requestId'),
+    'auth_sub': ((context.get('authorizer') or {}).get('claims') or {}).get('sub'),
+  }, default=str)
+
 class CsvTextBuilder(object):
   def __init__(self):
     self.csv_string = []
@@ -100,7 +118,7 @@ def lambda_handler(apiEvent, context):
       origin = apiEvent['headers']['Origin']
     
       if origin not in env.ALLOWED_ORIGINS: 
-        print(json.dumps(apiEvent, default=ddb_default))
+        print(describe_request(apiEvent))
         print(f"WARNING: origin '{origin}' not allowed")
         return {
           'statusCode': 401,
@@ -111,7 +129,7 @@ def lambda_handler(apiEvent, context):
     match apiEvent.get('action'):
       case 'updatePrevSubEvents':
         print('apiEvent.action: updatePrevSubEvents')
-        print(json.dumps(apiEvent, default=ddb_default))
+        print(describe_request(apiEvent))
         return {
           'statusCode': 200, 
           'body': json.dumps(updatePrevSubEvents(), default=ddb_default)
@@ -126,7 +144,7 @@ def lambda_handler(apiEvent, context):
       
       case 'ProcessAllReservedSchedules':
         print('Process Refresh schedules for all upcoming Reserved Events')
-        print(json.dumps(apiEvent, default=ddb_default))
+        print(describe_request(apiEvent))
         upcomingEvents = getEvents(dateGte=datetime.now(ZoneInfo("America/Denver")).isoformat()[:19])
         print(json.dumps({"upcomingEvents": [{'event_id': event['event_id'], 'format': event['format'], 'date': event['date']}  for event in upcomingEvents]}, default=ddb_default))
         for event in upcomingEvents:
@@ -137,7 +155,7 @@ def lambda_handler(apiEvent, context):
       case 'updatePlayerPools':
         time.sleep(1)
         print('apiEvent.action: Update Player Pools')
-        print(json.dumps(apiEvent, default=ddb_default))
+        print(describe_request(apiEvent))
         updatePlayerPools()
         print('Publish public events.json')
         updatePublicEventsJson()
@@ -145,13 +163,13 @@ def lambda_handler(apiEvent, context):
       
       case 'initBootstrap':
         print('apiEvent.action: initBootstrap')
-        print(json.dumps(apiEvent, default=ddb_default))
+        print(describe_request(apiEvent))
         init_bootstrap()
         return {'statusCode': 200, 'body': 'OK'}
 
       case 'refactorGameTutorials':
         print('apiEvent.action: refactorGameTutorials')
-        print(json.dumps(apiEvent, default=ddb_default))
+        print(describe_request(apiEvent))
         refactorGameTutorials()
         return {'statusCode': 200, 'body': 'OK'}
       
@@ -159,7 +177,7 @@ def lambda_handler(apiEvent, context):
       case _:
         if apiEvent.get('action'):
           print(f'WARNING: Unexpected action {apiEvent.get('action')}')
-          print(json.dumps(apiEvent, default=ddb_default))
+          print(describe_request(apiEvent))
           return {
             'statusCode': 401,
             'headers': {'Access-Control-Allow-Origin': 'https://events.cubesandcardboard.net'},
@@ -167,7 +185,7 @@ def lambda_handler(apiEvent, context):
           }
     
     print('WARNING: Unexpected Event (1)')
-    print(json.dumps(apiEvent, default=ddb_default))
+    print(describe_request(apiEvent))
     return {
       'statusCode': 401,
       'headers': {'Access-Control-Allow-Origin': 'https://events.cubesandcardboard.net'},
@@ -175,7 +193,7 @@ def lambda_handler(apiEvent, context):
     }
   else:
     print('WARNING: Unexpected Event (2)')
-    print(json.dumps(apiEvent, default=ddb_default))
+    print(describe_request(apiEvent))
     return {
       'statusCode': 401,
       'headers': {'Access-Control-Allow-Origin': 'https://events.cubesandcardboard.net'},
@@ -950,17 +968,10 @@ def lambda_handler(apiEvent, context):
                 UserAttributes=attrib_changes,
                 AccessToken=data['accessToken']
               )
-              print(json.dumps(attrib_response, default=ddb_default))
             except Exception as e:
-              print(f"ERROR: update_user_attributes failed for {data.get('user_id')}: {e}")
-              print(json.dumps({
-                'request': data,
-                'old_attributes': old_attributes,
-                'new_attributes': new_attributes,
-                'diff': diff,
-                'attrib_changes': attrib_changes
-              }, default=ddb_default))
-              
+              # The error's own text can quote the token or a personal detail, so log only its type
+              print(f"ERROR: update_user_attributes failed for {data.get('user_id')}: {type(e).__name__}")
+              print(json.dumps({'user_id': user_id, 'changed_attributes': [attrib['Name'] for attrib in attrib_changes]}))
               return {
                 'statusCode': 400,
                 'headers': {'Access-Control-Allow-Origin': origin},
@@ -980,18 +991,14 @@ def lambda_handler(apiEvent, context):
             for attrib in user['Attributes']:
               user_dict['Users'][user_id]['attrib'][attrib['Name']] = attrib['Value']
 
-            try:
-              print(json.dumps({
-                'log_type': 'player',
-                'auth_sub': auth_sub,
-                'auth_type': 'self',
-                'user_id': user_id,
-                'action': 'update',
-                'attrib': ', '.join([attrib['Name'] for attrib in attrib_changes]),
-              }))
-            except Exception as e:
-              print(json.dumps(attrib_changes))
-              raise
+            print(json.dumps({
+              'log_type': 'player',
+              'auth_sub': auth_sub,
+              'auth_type': 'self',
+              'user_id': user_id,
+              'action': 'update',
+              'attrib': ', '.join([attrib['Name'] for attrib in attrib_changes]),
+            }))
 
             updatePlayersGroupsJson(players_groups=user_dict)
             return {
@@ -1000,11 +1007,7 @@ def lambda_handler(apiEvent, context):
               'body': json.dumps({'message': 'Attributes Updated', 'response': attrib_response}, indent=2, default=ddb_default)
             }
           else:
-            print(json.dumps({
-              'old_attributes != new_attributes': old_attributes != new_attributes, 
-              'new_attributes': new_attributes,
-              'old_attributes': old_attributes
-              }, default=ddb_default))
+            print(f'No changes to the profile of {user_id}')
             return {
               'statusCode': 201,
               'headers': {'Access-Control-Allow-Origin': origin},
@@ -1394,7 +1397,7 @@ def authorize(apiEvent, membership:list, filter_groups:list, log_if_false=True )
     if log_if_false:
       print(json.dumps({
         'message': 'Not authorized',
-        'requestContext': apiEvent['requestContext']
+        'request': json.loads(describe_request(apiEvent))
       }))
     return False
     raise Exception('Not Authorized')
@@ -1402,7 +1405,7 @@ def authorize(apiEvent, membership:list, filter_groups:list, log_if_false=True )
     if log_if_false:
       print(json.dumps({
         'message': 'Not authorized',
-        'requestContext': apiEvent['requestContext']
+        'request': json.loads(describe_request(apiEvent))
       }))
     return False
     raise Exception('Not Authorized')
@@ -2151,7 +2154,7 @@ def reduceUserAttrib(user_dict, admin=False):
       if admin:
         users['Users'][user_id]['attrib'] = user['attrib']
     except:
-      print(json.dumps(user, indent=2, default=ddb_default))
+      print(f'ERROR: player {user_id} has no groups or no given_name')
       quit()
     # if 'family_name' in user['attrib']: 
     #   users['Users'][user_id]['attrib']['family_name'] = user['attrib']['family_name']
